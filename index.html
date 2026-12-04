@@ -6,12 +6,12 @@
 <title>김비서</title>
 <meta name="description" content="음성으로 관리하는 나만의 일정·메모·D-day 비서">
 <meta name="theme-color" content="#FFFFFF">
-<meta name="app-build-version" content="v10.23-sync-all">
+<meta name="app-build-version" content="v10.24-leave-plan">
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="icon-192.png">
 <link rel="apple-touch-icon" href="icon-192.png">
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.min.css">
-<script>window.APP_BUILD = 'v10.23-sync-all';</script>
+<script>window.APP_BUILD = 'v10.24-leave-plan';</script>
 <style>
 :root{
   --deep:#0F2419; --yellow:#FFEB3B; --lgreen:#A5D6A7; --orange:#F57F17;
@@ -756,8 +756,78 @@ function monthlyHits(x, s){
   const last = new Date(d.y, d.m, 0).getDate();
   return d.d === Math.min(b.d, last);
 }
+// v10.24 반나절 휴가 계획(출산휴가 등): 시작일부터 평일(공휴일·'안 쓴 날' 제외)마다 반나절씩 N번 → 안 쓴 날이 생기면 끝나는 날이 하루씩 뒤로
+const KR_HOL = new Set(['2026-12-25','2027-01-01','2027-02-06','2027-02-07','2027-02-08','2027-02-09','2027-03-01','2027-05-05','2027-05-13']);
+function planCfg(){ return DB.items.find(x => x.id === 'cfg-leaveplan' && !x.deleted) || null; }
+function setPlan(patch){
+  const c = DB.items.find(x => x.id === 'cfg-leaveplan') || {id: 'cfg-leaveplan', type: 'cfg'};
+  delete c.deleted; Object.assign(c, patch); upsert(c);
+  if(TAB === 'more' && moreSub === 'ref') renderMore();
+}
+let _planMemo = {key: '', days: null};
+function planDays(){
+  const p = planCfg(); if(!p || !p.start) return [];
+  const key = JSON.stringify([p.start, p.halves, p.skip, p.updated]);
+  if(_planMemo.key === key) return _planMemo.days;
+  const total = +p.halves || 40, skip = new Set(p.skip || []), out = [];
+  let d = parseYmd(p.start);
+  for(let i = 0; i < 500 && out.length < total; i++, d = addDays(d, 1)){
+    const k = ymd(d), w = d.getDay();
+    if(w === 0 || w === 6 || KR_HOL.has(k) || skip.has(k)) continue;
+    out.push(k);
+  }
+  _planMemo = {key, days: out}; return out;
+}
+function planVirtual(s){
+  const p = planCfg(); if(!p || !p.start) return null;
+  const nm = String(p.name || '반나절 휴가').replace(/^배우자\s*/, ''), half = p.ampm === 'am' ? '오전' : p.ampm === 'pm' ? '오후' : '반나절'; // 달력 칸이 좁아 짧게
+  if((p.skip || []).includes(s)) return {id: 'plan:' + s, type: 'event', date: s, time: null, title: '출근 · ' + nm + ' 연장', virtual: true, ad: false};
+  const days = planDays(), i = days.indexOf(s); if(i < 0) return null;
+  return {id: 'plan:' + s, type: 'event', date: s, time: null, title: nm + ' ' + half + ' ' + (i + 1) + '/' + days.length, leave: 'half', virtual: true};
+}
+function planStats(){
+  const days = planDays(), t = todayYmd(), p = planCfg() || {};
+  const used = days.filter(k => k <= t).length;
+  return {total: days.length, used, left: days.length - used, end: days[days.length - 1] || null, skip: (p.skip || []).slice().sort()};
+}
+function openPlanDay(s){
+  const p = planCfg(); if(!p) return;
+  const skipped = (p.skip || []).includes(s), st = planStats();
+  openModal('<h2>' + esc(p.name || '반나절 휴가') + ' · ' + fmtDate(s) + '</h2>'
+    + '<div class="muted" style="margin-bottom:12px">' + (skipped ? '이날은 휴가를 안 쓴 날(출근)로 표시돼 있어요.' : '이날 반나절 휴가로 잡혀 있어요.') + '<br>지금 계획: ' + st.total + '번 중 ' + st.used + '번 사용 · 끝나는 날 ' + (st.end ? fmtDate(st.end) : '-') + '</div>'
+    + '<div class="row" style="justify-content:flex-end;gap:8px"><button class="btn sec" onclick="closeModal()">닫기</button>'
+    + (skipped ? '<button class="btn pri" onclick="planToggle(\'' + s + '\')">휴가 쓴 날로 되돌리기</button>'
+               : '<button class="btn pri" onclick="planToggle(\'' + s + '\')">이날 출근함 → 하루 뒤로 연장</button>') + '</div>');
+}
+function planToggle(s){
+  const p = planCfg(); if(!p) return;
+  const skip = new Set(p.skip || []); const was = skip.has(s);
+  if(was) skip.delete(s); else skip.add(s);
+  setPlan({skip: [...skip].sort()}); closeModal(); render();
+  const st = planStats(); toast((was ? '되돌렸어요' : '출근한 날로 표시했어요') + ' — 끝나는 날 ' + (st.end ? fmtDate(st.end) : '-'));
+}
+function savePlan(){
+  const start = val('f_pstart'), halves = parseInt(val('f_phalves'), 10) || 40;
+  if(!start){ toast('시작일을 넣어 주세요'); return; }
+  setPlan({start, halves, name: val('f_pname') || '반나절 휴가', ampm: val('f_pampm') || ''}); toast('저장했어요 — 달력에 표시돼요');
+}
+function planCardHtml(){
+  const p = planCfg() || {}, st = planStats();
+  let h = '<div class="refcard"><h4>반나절 휴가 계획 <span class="muted" style="font-weight:400;font-size:13px">(출산휴가 등을 반나절씩 나눠 쓸 때)</span></h4>'
+    + '<div class="row" style="gap:6px"><div class="field" style="flex:1.4;margin:0"><label>이름</label><input id="f_pname" value="' + esc(p.name || '배우자 출산휴가') + '"></div>'
+    + '<div class="field" style="flex:1.2;margin:0"><label>시작일</label><input type="date" id="f_pstart" value="' + esc(p.start || '') + '"></div></div>'
+    + '<div class="row" style="gap:6px;margin-top:6px"><div class="field" style="flex:1;margin:0"><label>반나절 횟수</label><input id="f_phalves" inputmode="numeric" value="' + esc(p.halves || 40) + '"></div>'
+    + '<div class="field" style="flex:1;margin:0"><label>오전/오후</label><select id="f_pampm"><option value="">구분 없음</option><option value="am"' + (p.ampm === 'am' ? ' selected' : '') + '>오전</option><option value="pm"' + (p.ampm === 'pm' ? ' selected' : '') + '>오후</option></select></div></div>'
+    + '<div class="row" style="justify-content:flex-end;margin-top:6px;gap:6px">' + (p.start ? '<button class="btn sec sm" onclick="if(confirm(\'반나절 휴가 계획을 지울까요?\'))removeItem(\'cfg-leaveplan\')">지우기</button>' : '') + '<button class="btn pri sm" onclick="savePlan()">저장</button></div>';
+  if(p.start){
+    h += '<div style="margin-top:8px"><b>' + st.used + ' / ' + st.total + '번 사용</b> · 남은 ' + st.left + '번 · 끝나는 날 <b>' + (st.end ? fmtDate(st.end) : '-') + '</b></div>';
+    if(st.skip.length) h += '<div class="muted" style="margin-top:4px">출근해서 뒤로 미룬 날 ' + st.skip.length + '일: ' + st.skip.map(k => '<a href="#" onclick="event.preventDefault();openPlanDay(\'' + k + '\')">' + k.slice(5).replace('-', '/') + '</a>').join(' · ') + '</div>';
+  }
+  return h + '<div class="muted" style="margin-top:6px">평일만 세요(주말·공휴일 제외). 출근한 날은 달력에서 그날 휴가 표시를 눌러 [이날 출근함] → 끝나는 날이 하루 뒤로. 연차 계산에는 안 들어가요.</div></div>';
+}
 function itemsOnDate(s){
   const ev = events().filter(x => x.date === s || monthlyHits(x, s)).sort((a, b) => (a.time || '99').localeCompare(b.time || '99'));
+  const pv = planVirtual(s); if(pv) ev.unshift(pv);
   const mm = memos().filter(x => x.date === s);
   return {ev, mm};
 }
@@ -844,7 +914,7 @@ function sideHtml(){
     + '<button class="btn sec sm" onclick="editMemo(null,\'' + selDate + '\')">+ 메모</button></div>';
   if(!ev.length && !mm.length && !dd.length) h += '<div class="empty" style="padding:14px 0">이 날은 비어 있어요.</div>';
   dd.forEach(o => h += '<div class="scard" onclick="editDday(\'' + o.x.id + '\')"><div class="st"><i class="dot dd"></i>' + esc(o.label) + '</div><div class="ss">기념일</div></div>');
-  ev.forEach(x => h += '<div class="scard" onclick="editEvent(\'' + x.id + '\')"><button class="sdel" aria-label="삭제" onclick="event.stopPropagation();quickDelete(\'' + x.id + '\')">' + IC.x + '</button><div class="st"><i class="dot ' + evCls(x) + '"></i>' + esc(x.title) + '</div><div class="ss">' + (x.leave ? '내 휴가 · ' + LEAVE_DAYS[x.leave] + '일' : x.time ? fmtTime(x.time) : '종일') + (x.note ? '\n' + esc(x.note) : '') + '</div></div>');
+  ev.forEach(x => h += '<div class="scard" onclick="editEvent(\'' + x.id + '\')">' + (x.virtual ? '' : '<button class="sdel" aria-label="삭제" onclick="event.stopPropagation();quickDelete(\'' + x.id + '\')">' + IC.x + '</button>') + '<div class="st"><i class="dot ' + evCls(x) + '"></i>' + esc(x.title) + '</div><div class="ss">' + (x.virtual ? (x.leave ? '반나절 휴가 계획 · 출근했으면 눌러서 [이날 출근함]' : '휴가 안 쓴 날 · 끝나는 날이 하루 뒤로') : x.leave ? '내 휴가 · ' + LEAVE_DAYS[x.leave] + '일' : x.time ? fmtTime(x.time) : '종일') + (x.note ? '\n' + esc(x.note) : '') + '</div></div>');
   mm.forEach(x => h += '<div class="scard" onclick="editMemo(\'' + x.id + '\')"><button class="sdel" aria-label="삭제" onclick="event.stopPropagation();quickDelete(\'' + x.id + '\')">' + IC.x + '</button><div class="st"><i class="dot memo"></i>' + esc(x.text.split('\n')[0]) + '</div>' + (x.text.includes('\n') ? '<div class="ss">' + esc(x.text.split('\n').slice(1).join('\n')) + '</div>' : '<div class="ss">메모</div>') + '</div>');
   // 다가오는 기념일 (30일 안)
   const soon = ddays().map(x => ({x, i: ddayInfo(x)})).filter(o => o.i.soon != null && o.i.soon >= 0 && o.i.soon <= 30).sort((a, b) => a.i.soon - b.i.soon).slice(0, 5);
@@ -1025,7 +1095,7 @@ function renderMore(){
     + '<div class="row" style="gap:6px;margin-top:6px"><div class="field" style="flex:1.3;margin:0"><label>기준일</label><input type="date" id="f_lbd" value="' + esc(leaveCfg().baseDate || '') + '"></div><div class="field" style="flex:1;margin:0"><label>발생</label><input id="f_lbt" inputmode="decimal" value="' + esc(leaveCfg().baseTotal == null ? '' : leaveCfg().baseTotal) + '" placeholder="17"></div><div class="field" style="flex:1;margin:0"><label>사용</label><input id="f_lbu" inputmode="decimal" value="' + esc(leaveCfg().baseUsed == null ? '' : leaveCfg().baseUsed) + '" placeholder="4.25"></div></div>'
     + '<div class="row" style="justify-content:flex-end;margin-top:6px"><button class="btn sec sm" onclick="setLeaveCfg({baseDate:null,baseTotal:null,baseUsed:null})">지우기</button><button class="btn pri sm" onclick="saveLeaveBase()">맞추기</button></div>'
     + '<div class="muted" style="margin-top:4px">안내문 기준일까지는 회사 숫자를 쓰고, 그 뒤 달력에 넣은 연차·반차만 더해요.</div></details>'
-    + '<div id="leaveUse" style="margin-top:8px"></div><div class="muted" style="margin-top:6px">실제 일수는 관리부 기준이 우선. 달력에 &quot;11월 5일 연차&quot;·&quot;내일 오후 반차&quot;처럼 넣으면 여기 쌓여요.</div></div>';
+    + '<div id="leaveUse" style="margin-top:8px"></div><div class="muted" style="margin-top:6px">실제 일수는 관리부 기준이 우선. 달력에 &quot;11월 5일 연차&quot;·&quot;내일 오후 반차&quot;처럼 넣으면 여기 쌓여요.</div></div>' + planCardHtml();
   if(moreSub === 'link') h += '<div class="row" style="justify-content:flex-end;margin-bottom:10px"><button class="btn pri sm" onclick="editLink(null)">+ 바로가기</button></div>';
   document.getElementById('tab-more').innerHTML = h + '<div id="drawerBody"></div></div>';
   renderDrawerBody();
@@ -1332,6 +1402,7 @@ function restoreDrafts(){
 function val(id){ const el = document.getElementById(id); return el ? el.value.trim() : ''; }
 
 function editEvent(id, date){
+  if(id && String(id).indexOf('plan:') === 0){ openPlanDay(String(id).slice(5)); return; }
   MODAL_CTX = ['editEvent', id || null, date || null];
   const x = id ? DB.items.find(i => i.id === id) : {type:'event', date: date || selDate, time:'', title:'', note:''};
   if(!x) return;
