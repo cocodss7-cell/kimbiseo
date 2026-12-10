@@ -6,12 +6,12 @@
 <title>김비서</title>
 <meta name="description" content="음성으로 관리하는 나만의 일정·메모·D-day 비서">
 <meta name="theme-color" content="#FFFFFF">
-<meta name="app-build-version" content="v10.26-multi-day">
+<meta name="app-build-version" content="v10.27-range-pick">
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="icon-192.png">
 <link rel="apple-touch-icon" href="icon-192.png">
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.min.css">
-<script>window.APP_BUILD = 'v10.26-multi-day';</script>
+<script>window.APP_BUILD = 'v10.27-range-pick';</script>
 <style>
 :root{
   --deep:#0F2419; --yellow:#FFEB3B; --lgreen:#A5D6A7; --orange:#F57F17;
@@ -115,6 +115,17 @@ textarea{resize:vertical;min-height:90px;line-height:1.5}
 .pill.memo{background:var(--mm-bg);color:var(--mm-tx)}
 .pill.dd{background:var(--dd-bg);color:var(--dd-tx)}
 .pill.lv{background:var(--lv-bg);color:var(--lv-tx)} .dot.lv{background:var(--lv-dot)} .tag.lv{background:var(--lv-bg);color:var(--lv-tx)}
+.rp{border:1px solid var(--line);border-radius:12px;padding:8px 10px}
+.rp-head{display:flex;align-items:center;gap:6px;margin-bottom:6px}
+.rp-head .icon-btn{width:32px;height:32px}
+.rp-sel{margin-left:auto;font-weight:700;font-size:14px;color:var(--accent)}
+.rp-grid{display:grid;grid-template-columns:repeat(7,1fr);gap:2px;text-align:center}
+.rp-w{font-size:11px;color:var(--sub);padding:2px 0}
+.rp-d{border:0;background:transparent;color:var(--text);height:34px;border-radius:8px;font-size:14px;cursor:pointer;padding:0;font-family:inherit}
+.rp-d.out{opacity:.35}.rp-d.sun,.rp-w.sun{color:var(--sun)}.rp-d.sat,.rp-w.sat{color:var(--sat)}
+.rp-d.today{box-shadow:inset 0 0 0 1px var(--line);font-weight:800}
+.rp-d.in{background:var(--ev-bg);color:var(--ev-tx);border-radius:0}
+.rp-d.end{background:var(--accent);color:var(--card);font-weight:800}
 .yr-row{display:flex;gap:10px;align-items:flex-start;padding:7px 2px;border-bottom:1px solid var(--line);cursor:pointer;font-size:14px}
 .yr-d{color:var(--sub);font-variant-numeric:tabular-nums;white-space:nowrap;min-width:40px}
 .yr-t{flex:1;min-width:0;word-break:break-all}
@@ -1397,11 +1408,44 @@ function restoreDrafts(){
   const f = {editEvent, editMemo, editDday, editGift}[fn]; if(!f) return;
   f(id, arg);
   Object.entries(m.vals || {}).forEach(([k, v]) => { const el = document.getElementById(k); if(!el) return; if(el.type === 'checkbox') el.checked = !!v; else el.value = v; });
+  if(document.getElementById('rpBox')) rpInit();
   saveModalDraft();
   toast('쓰던 내용을 되살렸어요');
 }
 function val(id){ const el = document.getElementById(id); return el ? el.value.trim() : ''; }
 
+// v10.27 날짜 고르기: 작은 달력에서 한 번 누르면 그날, 이어서 다른 날을 누르면 그 사이 기간(시작·끝 칸 따로 없음)
+let rpView = null, rpPending = false;
+function rpInit(){ const a = val('f_date') || todayYmd(); const p = ymdParts(a); rpView = {y: p.y, m: p.m - 1}; rpPending = false; rpRender(); }
+function rpStep(n){ rpView.m += n; if(rpView.m < 0){ rpView.m = 11; rpView.y--; } if(rpView.m > 11){ rpView.m = 0; rpView.y++; } rpRender(); }
+function rpPick(k){
+  const fa = document.getElementById('f_date'), fb = document.getElementById('f_dend'), a = fa.value;
+  if(rpPending && a && k !== a){ fa.value = k < a ? k : a; fb.value = k < a ? a : k; rpPending = false; }
+  else if(rpPending && k === a){ rpPending = false; }
+  else { fa.value = k; fb.value = ''; rpPending = true; }
+  rpRender(); try{ saveModalDraft(); }catch(e){}
+}
+function rpRender(){
+  const box = document.getElementById('rpBox'); if(!box || !rpView) return;
+  const a = val('f_date'), b = val('f_dend') || a, t = todayYmd();
+  const first = new Date(rpView.y, rpView.m, 1), start = addDays(first, -first.getDay());
+  const lab = k => { const d = parseYmd(k); return (d.getMonth() + 1) + '/' + d.getDate() + ' (' + DOW[d.getDay()] + ')'; };
+  const n = a && b > a ? Math.round((parseYmd(b) - parseYmd(a)) / 864e5) + 1 : 1;
+  let h = '<div class="rp-head"><button type="button" class="icon-btn" onclick="rpStep(-1)" aria-label="이전 달">' + IC.left + '</button><b>' + rpView.y + '년 ' + (rpView.m + 1) + '월</b><button type="button" class="icon-btn" onclick="rpStep(1)" aria-label="다음 달">' + IC.right + '</button>'
+    + '<span class="rp-sel">' + (a ? lab(a) + (b > a ? ' ~ ' + lab(b) + ' · ' + n + '일' : '') : '날짜를 골라 주세요') + '</span></div>';
+  if(rpPending) h += '<div class="muted" style="font-size:12px;margin:-2px 0 4px">기간이면 끝나는 날을 한 번 더 누르세요</div>';
+  h += '<div class="rp-grid">' + DOW.map((d, i) => '<span class="rp-w' + (i === 0 ? ' sun' : i === 6 ? ' sat' : '') + '">' + d + '</span>').join('');
+  for(let i = 0; i < 42; i++){
+    const d = addDays(start, i), k = ymd(d); if(i === 35 && d.getMonth() !== rpView.m) break;
+    const cls = ['rp-d'];
+    if(d.getMonth() !== rpView.m) cls.push('out');
+    if(d.getDay() === 0 || KR_HOL.has(k)) cls.push('sun'); else if(d.getDay() === 6) cls.push('sat');
+    if(k === t) cls.push('today');
+    if(a && k >= a && k <= b) cls.push(k === a || k === b ? 'end' : 'in');
+    h += '<button type="button" class="' + cls.join(' ') + '" onclick="rpPick(\'' + k + '\')">' + d.getDate() + '</button>';
+  }
+  box.innerHTML = h + '</div>';
+}
 function editEvent(id, date){
   if(id && String(id).indexOf('plan:') === 0){ openPlanDay(String(id).slice(5)); return; }
   MODAL_CTX = ['editEvent', id || null, date || null];
@@ -1409,8 +1453,8 @@ function editEvent(id, date){
   if(!x) return;
   openModal('<h2>' + (id ? '일정 수정' : '새 일정') + '</h2>'
     + '<div class="field"><label>제목</label><input id="f_title" value="' + esc(x.title) + '" placeholder="예) 면접"></div>'
-    + '<div class="row"><div class="field" style="flex:1"><label>날짜</label><input type="date" id="f_date" value="' + esc(x.date) + '"></div>'
-    + '<div class="field" style="flex:1"><label>끝나는 날 (여러 날이면)</label><input type="date" id="f_dend" value="' + esc(x.dateEnd || '') + '"></div></div>'
+    + '<div class="field"><label>날짜 <span class="muted" style="font-weight:400">— 하루는 한 번, 기간은 시작·끝 두 번 누르기</span></label>'
+    + '<input type="hidden" id="f_date" value="' + esc(x.date) + '"><input type="hidden" id="f_dend" value="' + esc(x.dateEnd || '') + '"><div id="rpBox" class="rp"></div></div>'
     + '<div class="field"><label>시간 (비우면 종일)</label><input type="time" id="f_time" value="' + esc(x.time || '') + '"></div>'
     + '<div class="field"><label>내 휴가</label><select id="f_leave"><option value="">휴가 아님</option>' + Object.entries(LEAVE_NAME).map(([k, l]) => '<option value="' + k + '"' + (x.leave === k ? ' selected' : '') + '>' + l + ' (' + LEAVE_DAYS[k] + '일)</option>').join('') + '</select></div>'
     + '<label style="display:flex;gap:8px;align-items:center;font-size:14px;margin:-2px 0 12px;font-weight:600"><input type="checkbox" id="f_ad" style="width:auto"' + (evCls(x) === 'sh' ? ' checked' : '') + '><i class="dot sh"></i>광고·촬영 (보라색)</label>'
@@ -1420,6 +1464,7 @@ function editEvent(id, date){
     + '<div class="row" style="justify-content:space-between;margin-top:6px">'
     + (id ? '<button class="btn warn" onclick="closeModal();quickDelete(\'' + id + '\')">삭제</button>' : '<span></span>')
     + '<div class="row"><button class="btn sec" onclick="closeModal()">닫기</button><button class="btn pri" onclick="saveEvent(\'' + (id || '') + '\')">저장</button></div></div>');
+  rpInit();
   if(!id) setTimeout(() => document.getElementById('f_title').focus(), 50);
 }
 function saveEvent(id){
