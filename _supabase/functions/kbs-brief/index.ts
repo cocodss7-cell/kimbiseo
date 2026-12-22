@@ -1,5 +1,6 @@
-// 김비서 아침 브리핑 (Supabase Edge Function: kbs-brief)
-// - 매시 정각 pg_cron이 호출(x-cron-secret) → 알림 시각(hour, 한국 시간)이 지금인 기기에 오늘 브리핑 푸시
+// 김비서 아침 브리핑 + 비비 알림 (Supabase Edge Function: kbs-brief)
+// - pg_cron이 10분마다 호출(x-cron-secret) → 알림 시각(hour, 한국 시간)이 지금인 기기에 오늘 브리핑 푸시(하루 1번)
+// - v11 비비 알림(06 SQL 후): 시간 있는 일정 remind_min분 전 · 기념일 전날 20시/당일 12시(nudge) · eve_hour시에 내일 일정. 중복은 kbs_sent(endpoint,k)로 막음
 // - 앱의 [테스트 알림](로그인 토큰) → 그 사람 기기에 바로 한 번 보냄
 // 비밀값: VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY, CRON_SECRET  (SUPABASE_URL·SERVICE_ROLE_KEY는 자동)
 // 함수 설정에서 Verify JWT 끔 — 크론 호출에는 로그인 토큰이 없음(대신 CRON_SECRET 확인, 테스트는 함수가 직접 토큰 확인)
@@ -30,6 +31,7 @@ const DOW = ["일", "월", "화", "수", "목", "금", "토"];
 const DAY = 86400000;
 function kstToday(): Date { const k = new Date(Date.now() + 9 * 3600000); return new Date(Date.UTC(k.getUTCFullYear(), k.getUTCMonth(), k.getUTCDate())); }
 function kstHour(): number { return new Date(Date.now() + 9 * 3600000).getUTCHours(); }
+function kstMinOfDay(): number { const k = new Date(Date.now() + 9 * 3600000); return k.getUTCHours() * 60 + k.getUTCMinutes(); }
 const ymd = (d: Date) => d.toISOString().slice(0, 10);
 const parts = (s: string) => { const [y, m, d] = String(s).split("-").map(Number); return { y, m, d }; };
 const utc = (y: number, m: number, d: number) => new Date(Date.UTC(y, m - 1, d));
@@ -43,7 +45,7 @@ function lunarToSolar(y: number, m: number, d: number): Date | null {
   return utc(c.year, c.month, c.day);
 }
 
-type Item = { id: string; type: string; date?: string | null; time?: string | null; title?: string; text?: string; done?: boolean; kind?: string; lunar?: boolean; noYear?: boolean; repeat?: string | null };
+type Item = { id: string; type: string; date?: string | null; dateEnd?: string | null; time?: string | null; title?: string; text?: string; done?: boolean; kind?: string; lunar?: boolean; noYear?: boolean; repeat?: string | null };
 
 // 앱(ddayInfo·yearlyNext)과 같은 계산: 다가오는 기념일까지 남은 날
 function ddayNext(x: Item, today: Date): { left: number; label: string } | null {
@@ -107,6 +109,75 @@ function brief(items: Item[], today: Date) {
   return { title: `좋은 아침이에요 · ${md(today)}`, body, url: "./", tag: "kbs-brief-" + t };
 }
 
+// ---------- v11 비비 알림 ----------
+const BB = "비비";
+const ieyo = (w: string) => { const s = String(w).trim(), c = s.charCodeAt(s.length - 1); if (c >= 0xac00 && c <= 0xd7a3) return s + ((c - 0xac00) % 28 ? "이에요" : "예요"); return s + (/[2459]$/.test(s) ? "예요" : "이에요"); };
+const hm = (t: string) => { const [h, m] = String(t).split(":").map(Number); return h * 60 + (m || 0); };
+const tLabel = (t: string) => { const [h, m] = t.split(":").map(Number); return (h < 12 ? "오전 " : "오후 ") + (h % 12 === 0 ? 12 : h % 12) + "시" + (m ? " " + m + "분" : ""); };
+function eventsOn(items: Item[], d: string) {
+  const monthly = (x: Item) => { if (x.repeat !== "monthly" || !x.date || d < x.date) return false; const b = parts(x.date), p = parts(d); return p.d === Math.min(b.d, new Date(Date.UTC(p.y, p.m, 0)).getUTCDate()); };
+  return items.filter((x) => x.type === "event" && (x.date === d || (x.dateEnd && d > (x.date ?? "") && d <= x.dateEnd) || monthly(x)))
+    .sort((a, b) => (a.time ?? "99").localeCompare(b.time ?? "99"));
+}
+type Sub = { endpoint: string; p256dh: string; auth: string; user_id: string; remind_min?: number | null; nudge?: boolean | null; eve_hour?: number | null };
+type Msg = { k: string; title: string; body: string; tag: string };
+// 이 기기에 지금 보낼 알림 후보 (중복 여부는 kbs_sent로 따로 확인)
+function nudges(items: Item[], s: Sub, today: Date, nowM: number): Msg[] {
+  const t = ymd(today), tm = ymd(new Date(today.getTime() + DAY)), out: Msg[] = [];
+  const rm = s.remind_min ?? 60;
+  if (rm > 0) {
+    eventsOn(items, t).filter((x) => x.time && x.date === t || (x.time && x.repeat === "monthly")).forEach((x) => {
+      const left = hm(x.time!) - nowM;
+      if (left > 0 && left <= rm) out.push({
+        k: `ev:${t}:${x.id}:${x.time}`, tag: "kbs-ev-" + x.id,
+        title: `${BB} · ${left >= 60 ? Math.floor(left / 60) + "시간" + (left % 60 ? " " + (left % 60) + "분" : "") : left + "분"} 뒤 일정`,
+        body: `${tLabel(x.time!)} ${x.title ?? ""}${left <= 30 ? " — 슬슬 준비하셔야 해요!" : " — 잊지 않으셨죠?"}`,
+      });
+    });
+  }
+  const H = Math.floor(nowM / 60);
+  if (s.nudge !== false) {
+    const dd = items.filter((x) => x.type === "dday").map((x) => ({ x, n: ddayNext(x, today) })).filter((o) => o.n);
+    if (H >= 12) dd.filter((o) => o.n!.left === 0).forEach((o) => out.push({ k: `dd0:${t}:${o.x.id}`, tag: "kbs-dd-" + o.x.id, title: `${BB} · 오늘 기념일`, body: `오늘 ${ieyo(o.n!.label)}. 잊지 않으셨죠?` }));
+    if (H >= 20) dd.filter((o) => o.n!.left === 1).forEach((o) => out.push({ k: `dd1:${t}:${o.x.id}`, tag: "kbs-dd-" + o.x.id, title: `${BB} · 내일 기념일`, body: `내일 ${ieyo(o.n!.label)}. ${/(생일|생신|기념일|주년)/.test(o.n!.label) ? "선물은 준비하셨어요?" : "미리 챙겨 두세요."}` }));
+  }
+  if (s.eve_hour != null && H >= s.eve_hour) {
+    const te = eventsOn(items, tm);
+    const line = te.map((x) => (x.time ? tLabel(x.time) + " " : "") + (x.title ?? "")).join(" · ");
+    out.push({ k: `eve:${tm}`, tag: "kbs-eve", title: `${BB} · 내일 ${md(new Date(today.getTime() + DAY))}`, body: te.length ? `내일 일정 ${te.length}개 — ${line}`.slice(0, 300) : "내일은 일정이 없어요. 푹 쉬세요." });
+  }
+  return out;
+}
+async function pushOne(s: { endpoint: string; p256dh: string; auth: string }, payload: string): Promise<"ok" | "gone" | "fail"> {
+  try { await webpush.sendNotification({ endpoint: s.endpoint, keys: { p256dh: s.p256dh, auth: s.auth } }, payload, { TTL: 3600, urgency: "high" }); return "ok"; }
+  catch (e) { const code = (e as { statusCode?: number }).statusCode; if (code === 404 || code === 410) { await sb.from("kbs_push").delete().eq("endpoint", s.endpoint); return "gone"; } return "fail"; }
+}
+async function runNudges(today: Date) {
+  const { data: subs, error } = await sb.from("kbs_push").select("endpoint,p256dh,auth,user_id,remind_min,nudge,eve_hour");
+  if (error) return { nudged: 0, note: "06 SQL 전: " + error.message };
+  const nowM = kstMinOfDay(), cache = new Map<string, Item[]>();
+  let nudged = 0;
+  for (const s of (subs ?? []) as Sub[]) {
+    if (!cache.has(s.user_id)) {
+      const { data: rows } = await sb.from("kbs_items").select("data").eq("user_id", s.user_id).eq("deleted", false);
+      cache.set(s.user_id, (rows ?? []).map((r) => r.data as Item));
+    }
+    const cand = nudges(cache.get(s.user_id)!, s, today, nowM);
+    if (!cand.length) continue;
+    // 처음 보내는 것만 남김(이미 보낸 키는 무시) — insert가 성공한 키만 보냄
+    const { data: claimed, error: ce } = await sb.from("kbs_sent").upsert(cand.map((m) => ({ endpoint: s.endpoint, k: m.k })), { onConflict: "endpoint,k", ignoreDuplicates: true }).select("k");
+    if (ce) continue;
+    const ok = new Set((claimed ?? []).map((r) => r.k));
+    for (const m of cand.filter((m) => ok.has(m.k))) {
+      const r = await pushOne(s, JSON.stringify({ title: m.title, body: m.body, url: "./", tag: m.tag }));
+      if (r === "ok") nudged++;
+      if (r === "gone") break;
+    }
+  }
+  if (nowM < 10) await sb.from("kbs_sent").delete().lt("at", new Date(Date.now() - 3 * DAY).toISOString()); // 오래된 기록 정리
+  return { nudged };
+}
+
 async function sendTo(userId: string, subs: { endpoint: string; p256dh: string; auth: string }[], today: Date) {
   const { data: rows, error } = await sb.from("kbs_items").select("data").eq("user_id", userId).eq("deleted", false);
   if (error) throw error;
@@ -146,7 +217,8 @@ Deno.serve(async (req: Request) => {
         sent += r.sent; gone += r.gone;
         await sb.from("kbs_push").update({ last_sent: ymd(today) }).in("endpoint", list.map((s) => s.endpoint));
       }
-      return json({ ok: true, hour, sent, gone });
+      const nd = await runNudges(today);
+      return json({ ok: true, hour, sent, gone, ...nd });
     }
 
     // 2) 앱의 테스트 알림 (로그인 토큰)

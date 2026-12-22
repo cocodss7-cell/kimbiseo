@@ -24,6 +24,17 @@
   ],
   "shortcuts": [
     {
+      "name": "비비에게 말로 묻기",
+      "short_name": "비비에게 묻기",
+      "url": "./?talk=1",
+      "icons": [
+        {
+          "src": "icon-192.png",
+          "sizes": "192x192"
+        }
+      ]
+    },
+    {
       "name": "말로 입력",
       "short_name": "말하기",
       "url": "./?voice=1",
