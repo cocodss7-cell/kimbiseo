@@ -6,12 +6,12 @@
 <title>김비서</title>
 <meta name="description" content="음성으로 관리하는 나만의 일정·메모·D-day 비서">
 <meta name="theme-color" content="#FFFFFF">
-<meta name="app-build-version" content="v11-bibi">
+<meta name="app-build-version" content="v11.1-weather">
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="icon-192.png">
 <link rel="apple-touch-icon" href="icon-192.png">
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.min.css">
-<script>window.APP_BUILD = 'v11-bibi';</script>
+<script>window.APP_BUILD = 'v11.1-weather';</script>
 <style>
 :root{
   --deep:#0F2419; --yellow:#FFEB3B; --lgreen:#A5D6A7; --orange:#F57F17;
@@ -315,6 +315,15 @@ body.mini{padding-bottom:96px}
 @keyframes bbHop{0%,100%{transform:translateY(0)}40%{transform:translateY(-9px) scale(.98,1.03)}70%{transform:translateY(0) scale(1.04,.96)}}
 @media (prefers-reduced-motion:reduce){ .bb,.bb .bb-eyes,.bb .bb-star{animation:none!important} }
 body.mini .secard{margin:0 0 8px}
+/* v11.1 날씨 */
+.wxi{width:26px;height:26px;color:var(--text);flex:none}
+.wx-strip{margin-top:10px;border-top:1px solid var(--line);padding-top:10px}
+.wx-now{display:flex;align-items:center;gap:6px;margin-bottom:8px;font-size:13px} .wx-now b{font-size:18px}
+.wx-days{display:grid;grid-template-columns:repeat(7,1fr);gap:4px}
+.wx-d{display:flex;flex-direction:column;align-items:center;gap:2px;font-size:12px;padding:6px 0;border-radius:10px}
+.wx-d.on{background:var(--card)} .wx-d .sun{color:var(--sun)} .wx-d .sat{color:var(--sat)}
+.wx-d i{font-style:normal;color:var(--sub)} .wx-d .pop{color:#3E7BFA;font-size:11px;min-height:14px}
+@media (max-width:640px){ .wx-d{font-size:11px} .wxi{width:22px;height:22px} }
 </style>
 </head>
 <body>
@@ -1705,6 +1714,7 @@ async function onAsk(fromVoice){
   const seq = ++askSeq;
   clearInterval(pvTimer);
   let p = null;
+  if(wxQuestion(text)){ answerWeather(text, fromVoice); inp.value = ''; saveAskDraft(); return; } // v11.1 "오늘 날씨 어때"·"이번 주 날씨"
   const q0 = parseCommand(text);
   if(q0.kind === 'day' || q0.kind === 'week'){ answerDay(q0, fromVoice); inp.value = ''; saveAskDraft(); return; }
   if(/(연차|반차|휴가)/.test(text) && /(남|썼|사용|몇|며칠)/.test(text) && !SAVE_WORD_RE.test(text)){
@@ -2638,6 +2648,8 @@ function secLines(){
     const left = hm(next[0].time) - nowM;
     if(left <= 120) out.push({k: 'soon', text: fmtTime(next[0].time) + ' ' + next[0].title + '까지 ' + (left >= 60 ? Math.floor(left / 60) + '시간' + (left % 60 ? ' ' + left % 60 + '분' : '') : left + '분') + ' 남았어요.' + (left <= 30 ? ' 슬슬 준비하셔야 해요!' : '')});
   }
+  // ②-1 원주 날씨 (아침 오늘·월요일 이번 주 / 낮 비 소식 / 저녁 내일)
+  out.push(...wxLines(H));
   // ③ 반나절 휴가 계획
   const pv = tEv.find(x => x.virtual && x.leave);
   if(pv) out.push({k: 'plan', text: '오늘은 ' + pv.title.replace(/(\d+)\/(\d+)$/, '$2번 중 $1번째') + ' 날이에요.'});
@@ -2668,6 +2680,120 @@ function secLines(){
   if(!out.length) out.push({k: 'idle', text: '부르시면 언제든 말씀하세요. 일정 넣기도, 찾기도 해 드려요.'});
   return out;
 }
+// ---------- v11.1 원주 날씨 (Open-Meteo — 무료·키 없음) ----------
+// 비비 말풍선(아침 오늘 날씨·월요일 이번 주·저녁 내일 날씨) + [날씨] 7일 띠 + 말로 "날씨 어때"·"내일 날씨"·"이번 주 날씨"
+var WX_LAT = 37.342, WX_LON = 127.920, WX_PLACE = '원주';
+var WX = null; // {at, days:[{d, code, tmax, tmin, pop, pm10}], now:{t, code}}
+try{ const c = JSON.parse(localStorage.getItem('kbs_wx') || 'null'); if(c && c.days) WX = c; }catch(e){}
+function wxName(c){
+  return c === 0 ? '맑음' : c <= 2 ? '구름 조금' : c === 3 ? '흐림' : c === 45 || c === 48 ? '안개'
+    : c >= 51 && c <= 57 ? '이슬비' : (c >= 61 && c <= 67) || (c >= 80 && c <= 82) ? '비' : (c >= 71 && c <= 77) || c === 85 || c === 86 ? '눈' : c >= 95 ? '천둥번개' : '흐림';
+}
+function wxKind(c){ const n = wxName(c); return n === '맑음' ? 'sun' : n === '구름 조금' ? 'part' : n === '비' || n === '이슬비' ? 'rain' : n === '눈' ? 'snow' : n === '천둥번개' ? 'storm' : n === '안개' ? 'fog' : 'cloud'; }
+function wxIcon(c){
+  const k = wxKind(c), sun = '<circle cx="12" cy="12" r="4.2" fill="#FFD166" stroke="currentColor" stroke-width="1.6"/><path d="M12 3v2.2M12 18.8V21M3 12h2.2M18.8 12H21M5.6 5.6l1.6 1.6M16.8 16.8l1.6 1.6M5.6 18.4l1.6-1.6M16.8 7.2l1.6-1.6" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>';
+  const cl = (y) => '<path d="M7 ' + (17 + y) + 'h10.5a3.5 3.5 0 0 0 .3-7 5 5 0 0 0-9.6-1A4 4 0 0 0 7 ' + (17 + y) + 'z" fill="var(--card)" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>';
+  let s = k === 'sun' ? sun : k === 'part' ? '<g transform="translate(-3 -3) scale(.75)">' + sun + '</g>' + cl(1) : cl(-2);
+  if(k === 'rain') s += '<path d="M9 18.5l-1 2.5M13 18.5l-1 2.5M17 18.5l-1 2.5" stroke="#3E7BFA" stroke-width="1.6" stroke-linecap="round"/>';
+  if(k === 'snow') s += '<g fill="#7AA5FF"><circle cx="9" cy="19.5" r="1.1"/><circle cx="13" cy="21" r="1.1"/><circle cx="17" cy="19.5" r="1.1"/></g>';
+  if(k === 'storm') s += '<path d="M12.5 17l-2 3h3l-2 3" stroke="#F2B544" stroke-width="1.6" fill="none" stroke-linecap="round" stroke-linejoin="round"/>';
+  if(k === 'fog') s += '<path d="M6 19h12M8 21.5h8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>';
+  return '<svg class="wxi" viewBox="0 0 24 24" aria-label="' + wxName(c) + '">' + s + '</svg>';
+}
+function pmName(v){ return v == null ? '' : v <= 30 ? '좋음' : v <= 80 ? '보통' : v <= 150 ? '나쁨' : '매우 나쁨'; }
+async function wxLoad(force){
+  if(!force && WX && Date.now() - WX.at < 30 * 60000) return WX;
+  if(!navigator.onLine) return WX;
+  try{
+    const q = 'latitude=' + WX_LAT + '&longitude=' + WX_LON + '&timezone=Asia%2FSeoul';
+    const ctl = new AbortController(); const tm = setTimeout(() => ctl.abort(), 8000);
+    const [f, a] = await Promise.all([
+      fetch('https://api.open-meteo.com/v1/forecast?' + q + '&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max&current=temperature_2m,weather_code&forecast_days=7', {signal: ctl.signal}).then(r => r.json()),
+      fetch('https://air-quality-api.open-meteo.com/v1/air-quality?' + q + '&hourly=pm10&forecast_days=3', {signal: ctl.signal}).then(r => r.json()).catch(() => null)
+    ]);
+    clearTimeout(tm);
+    if(!f || !f.daily) return WX;
+    const pm = {}; // 날짜별 낮(9~18시) 미세먼지 최고
+    if(a && a.hourly) a.hourly.time.forEach((t, i) => { const h = +t.slice(11, 13), d = t.slice(0, 10), v = a.hourly.pm10[i]; if(h >= 9 && h <= 18 && v != null) pm[d] = Math.max(pm[d] || 0, v); });
+    WX = {at: Date.now(), now: f.current ? {t: f.current.temperature_2m, code: f.current.weather_code} : null,
+      days: f.daily.time.map((d, i) => ({d, code: f.daily.weather_code[i], tmax: f.daily.temperature_2m_max[i], tmin: f.daily.temperature_2m_min[i], pop: f.daily.precipitation_probability_max[i], pm10: pm[d] == null ? null : Math.round(pm[d])}))};
+    try{ localStorage.setItem('kbs_wx', JSON.stringify(WX)); }catch(e){}
+    if(TAB === 'cal' && typeof secRefresh === 'function') secRefresh();
+  }catch(e){}
+  return WX;
+}
+function wxDay(s){ return WX && WX.days.find(x => x.d === s) || null; }
+const r0 = v => Math.round(v);
+// "원주 오늘 맑음, 최저 -5도 최고 3도. 비 올 확률 10%. 미세먼지 보통." + 한마디
+function wxSay(s, label){
+  const w = wxDay(s); if(!w) return '';
+  let t = WX_PLACE + ' ' + label + ' ' + wxName(w.code) + ', 최저 ' + r0(w.tmin) + '도 최고 ' + r0(w.tmax) + '도.';
+  if(w.pop != null && w.pop >= 30) t += ' 비나 눈 올 확률 ' + w.pop + '%.';
+  if(w.pm10 != null) t += ' 미세먼지 ' + pmName(w.pm10) + '.';
+  const tip = [];
+  if(w.pop != null && w.pop >= 60) tip.push(wxKind(w.code) === 'snow' || w.tmax <= 1 ? '눈길 조심하시고 우산 챙기세요' : '우산 챙기세요');
+  if(w.tmin <= -10) tip.push('많이 추워요, 따뜻하게 입으세요');
+  else if(w.tmax >= 33) tip.push('무더워요, 물 자주 드세요');
+  if(w.pm10 != null && w.pm10 > 80) tip.push('마스크 챙기세요');
+  return t + (tip.length ? ' ' + tip.join(', ') + '!' : '');
+}
+function wxWeekSay(){
+  if(!WX) return '';
+  const d7 = WX.days.slice(0, 7), wet = d7.filter(w => w.pop != null && w.pop >= 60 || ['rain', 'snow', 'storm'].includes(wxKind(w.code)));
+  const lo = Math.min(...d7.map(w => w.tmin)), hi = Math.max(...d7.map(w => w.tmax));
+  const dn = w => { const d = parseYmd(w.d); return DOW[d.getDay()] + '요일'; };
+  return '이번 주 ' + WX_PLACE + ' 기온은 ' + r0(lo) + '도에서 ' + r0(hi) + '도. '
+    + (wet.length ? wet.map(w => dn(w) + ' ' + wxName(w.code)).join(', ') + ' 예보가 있어요.' : '비나 눈 소식은 없어요.');
+}
+function wxLines(H){
+  const out = [], t = todayYmd();
+  if(!WX) return out;
+  if(H < 12){
+    const s = wxSay(t, '오늘'); if(s) out.push({k: 'wx', text: s});
+    if(new Date().getDay() === 1){ const w = wxWeekSay(); if(w) out.push({k: 'wxw', text: w}); } // 월요일 아침은 이번 주 날씨도
+  } else if(H >= 17){
+    const s = wxSay(ymd(addDays(parseYmd(t), 1)), '내일'); if(s) out.push({k: 'wx', text: s});
+  } else {
+    const w = wxDay(t); if(w && w.pop >= 60) out.push({k: 'wx', text: '오늘 ' + WX_PLACE + ' ' + wxName(w.code) + ' 확률 ' + w.pop + '%예요. 우산 있으세요?'});
+  }
+  return out;
+}
+var wxOpen = false;
+function wxToggle(){ wxOpen = !wxOpen; if(wxOpen) wxLoad(); secRefresh(); }
+function wxStripHtml(){
+  if(!wxOpen) return '';
+  if(!WX) return '<div class="wx-strip muted">날씨를 불러오는 중이에요…</div>';
+  const t = todayYmd();
+  return '<div class="wx-strip">' + (WX.now ? '<div class="wx-now">' + wxIcon(WX.now.code) + '<b>' + r0(WX.now.t) + '°</b><span class="muted">' + WX_PLACE + ' 지금 · ' + wxName(WX.now.code) + '</span></div>' : '')
+    + '<div class="wx-days">' + WX.days.slice(0, 7).map(w => { const d = parseYmd(w.d), wd = d.getDay();
+      return '<div class="wx-d' + (w.d === t ? ' on' : '') + '"><span class="' + (wd === 0 || KR_HOL.has(w.d) ? 'sun' : wd === 6 ? 'sat' : '') + '">' + (w.d === t ? '오늘' : DOW[wd]) + '</span>' + wxIcon(w.code)
+        + '<span><b>' + r0(w.tmax) + '°</b> <i>' + r0(w.tmin) + '°</i></span><span class="pop">' + (w.pop >= 30 ? w.pop + '%' : '') + '</span></div>'; }).join('') + '</div>'
+    + '<div class="muted" style="font-size:11px;margin-top:4px">Open-Meteo 예보 · 미세먼지는 예측값 · ' + new Date(WX.at).toTimeString().slice(0, 5) + ' 기준</div></div>';
+}
+// 말로 묻기: "날씨 어때"·"내일 날씨"·"이번 주 날씨"·"우산 챙겨야 돼?"
+function wxQuestion(text){ return /(날씨|기온|우산|비\s*(와|오|올)|눈\s*(와|오|올)|미세먼지|추워|더워|춥|덥)/.test(text) && !SAVE_WORD_RE.test(text) && !/\d+\s*(시|:)/.test(text); }
+async function answerWeather(text, fromVoice){
+  const box = document.getElementById('pvBox');
+  box.innerHTML = '<div class="sum">날씨 알아보는 중…</div>'; document.getElementById('preview').classList.add('show');
+  await wxLoad();
+  let msg;
+  if(!WX) msg = '날씨를 불러오지 못했어요. 인터넷 연결을 확인해 주세요.';
+  else if(/(이번\s*주|주간|일주일|한\s*주)/.test(text)) msg = wxWeekSay();
+  else {
+    const t = parseYmd(todayYmd());
+    const off = /모레/.test(text) ? 2 : /(내일|낼)/.test(text) ? 1 : 0;
+    const p = parseCommand(text); const ds = p && p.date && p.date !== todayYmd() && !off ? p.date : ymd(addDays(t, off));
+    msg = wxSay(ds, off === 2 ? '모레' : off === 1 ? '내일' : ds === todayYmd() ? '오늘' : (parseYmd(ds).getMonth() + 1) + '월 ' + parseYmd(ds).getDate() + '일') || '그날 예보는 아직 없어요(7일 안만 알려 드려요).';
+    const w = wxDay(ds);
+    if(w && /(우산|비\s*(와|오|올)|눈\s*(와|오|올))/.test(text)) // "우산 챙겨야 돼?" → 결론 먼저
+      msg = (w.pop >= 60 || ['rain', 'snow', 'storm'].includes(wxKind(w.code)) ? '네, 우산 챙기세요. ' : w.pop >= 30 ? '혹시 모르니 작은 우산 챙기시면 좋아요. ' : '우산은 필요 없을 것 같아요. ') + msg;
+  }
+  if(!wxOpen){ wxOpen = true; if(TAB === 'cal') secRefresh(); }
+  box.innerHTML = '<div class="sum">' + esc(msg) + '</div><div class="row"><button class="btn sec" onclick="cancelPending()">닫기</button></div>';
+  if(fromVoice) speak(msg);
+}
+wxLoad();
+setInterval(() => { if(!document.hidden) wxLoad(); }, 30 * 60000);
 function secGreet(){ const H = new Date().getHours(); return H < 5 ? '늦은 밤이에요' : H < 11 ? '좋은 아침이에요' : H < 14 ? '점심은 드셨어요?' : H < 18 ? '오후도 힘내세요' : '오늘도 수고하셨어요'; }
 var secIdx = 0;
 function secHtml(){
@@ -2676,7 +2802,7 @@ function secHtml(){
   return '<div class="secard" id="secCard"><div class="bb-wrap" id="bbWrap" onclick="secTap()" role="button" aria-label="' + BB_NAME + '에게 말로 묻기" title="누르면 말로 물어볼 수 있어요">' + BB_SVG + '</div>'
     + '<div class="sec-bubble"><div class="sn">' + BB_NAME + ' · ' + secGreet() + (ls.length > 1 ? '<span class="sec-dots">' + ls.map((_, i) => '<i' + (i === secIdx ? ' class="on"' : '') + '></i>').join('') + '</span>' : '') + '</div>'
     + '<div class="sl" id="secLine" onclick="secNext()">' + esc(ls[secIdx].text) + '</div>'
-    + '<div class="sr"><button class="btn pri" onclick="secTap()">말로 묻기</button><button class="btn sec" onclick="secSay()">읽어 줘</button>' + (ls.length > 1 ? '<button class="btn sec" onclick="secNext()">다음 말</button>' : '') + '</div></div></div>';
+    + '<div class="sr"><button class="btn pri" onclick="secTap()">말로 묻기</button><button class="btn sec" onclick="secSay()">읽어 줘</button>' + (ls.length > 1 ? '<button class="btn sec" onclick="secNext()">다음 말</button>' : '') + '<button class="btn sec" onclick="wxToggle()">' + (wxOpen ? '날씨 접기' : '날씨') + '</button></div>' + wxStripHtml() + '</div></div>';
 }
 function secRefresh(){ const c = document.getElementById('secCard'); if(c){ const w = document.createElement('div'); w.innerHTML = secHtml(); if(w.firstChild) c.replaceWith(w.firstChild); secState(); } }
 function secNext(){ secIdx++; secRefresh(); }

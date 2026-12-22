@@ -83,7 +83,42 @@ function ddayNext(x: Item, today: Date): { left: number; label: string } | null 
 // 알려 줄 날: 1주 전부터 매일, 그리고 2주·30일 전
 const remind = (left: number) => left <= 7 || left === 14 || left === 30;
 
-function brief(items: Item[], today: Date) {
+// ---------- v11.1 원주 날씨 (Open-Meteo, 키 없음) — 아침 브리핑 첫 줄, 월요일은 이번 주 요약 ----------
+const WX_NAME = (c: number) => c === 0 ? "맑음" : c <= 2 ? "구름 조금" : c === 3 ? "흐림" : c === 45 || c === 48 ? "안개"
+  : c >= 51 && c <= 57 ? "이슬비" : (c >= 61 && c <= 67) || (c >= 80 && c <= 82) ? "비" : (c >= 71 && c <= 77) || c === 85 || c === 86 ? "눈" : c >= 95 ? "천둥번개" : "흐림";
+const PM = (v: number | null) => v == null ? "" : v <= 30 ? "좋음" : v <= 80 ? "보통" : v <= 150 ? "나쁨" : "매우 나쁨";
+let wxCache: { at: number; lines: { today: string; week: string } } | null = null;
+async function wxLines(today: Date): Promise<{ today: string; week: string }> {
+  if (wxCache && Date.now() - wxCache.at < 20 * 60000) return wxCache.lines;
+  const empty = { today: "", week: "" };
+  try {
+    const q = "latitude=37.342&longitude=127.920&timezone=Asia%2FSeoul";
+    const sig = AbortSignal.timeout(6000);
+    const [f, a] = await Promise.all([
+      fetch(`https://api.open-meteo.com/v1/forecast?${q}&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max&forecast_days=7`, { signal: sig }).then((r) => r.json()),
+      fetch(`https://air-quality-api.open-meteo.com/v1/air-quality?${q}&hourly=pm10&forecast_days=1`, { signal: sig }).then((r) => r.json()).catch(() => null),
+    ]);
+    const d = f?.daily; if (!d) return empty;
+    let pm: number | null = null;
+    (a?.hourly?.time ?? []).forEach((t: string, i: number) => { const h = +t.slice(11, 13), v = a.hourly.pm10[i]; if (h >= 9 && h <= 18 && v != null) pm = Math.max(pm ?? 0, v); });
+    const r = Math.round, pop0 = d.precipitation_probability_max[0];
+    let t = `원주 ${WX_NAME(d.weather_code[0])} ${r(d.temperature_2m_min[0])}°/${r(d.temperature_2m_max[0])}°`;
+    if (pop0 != null && pop0 >= 30) t += ` · 비/눈 ${pop0}%`;
+    if (pm != null) t += ` · 미세먼지 ${PM(r(pm))}`;
+    if (pop0 >= 60) t += " · 우산 챙기세요";
+    let week = "";
+    if (today.getUTCDay() === 1) {
+      const lo = r(Math.min(...d.temperature_2m_min)), hi = r(Math.max(...d.temperature_2m_max));
+      const wet = d.time.map((s: string, i: number) => ({ s, i })).filter((o: { i: number }) => (d.precipitation_probability_max[o.i] ?? 0) >= 60 || ["비", "눈", "이슬비", "천둥번개"].includes(WX_NAME(d.weather_code[o.i])))
+        .map((o: { s: string; i: number }) => DOW[new Date(o.s + "T00:00:00Z").getUTCDay()] + " " + WX_NAME(d.weather_code[o.i]));
+      week = `이번 주 ${lo}°~${hi}°` + (wet.length ? ` · ${wet.join(", ")}` : " · 비/눈 소식 없음");
+    }
+    wxCache = { at: Date.now(), lines: { today: t, week } };
+    return wxCache.lines;
+  } catch (_) { return empty; }
+}
+
+function brief(items: Item[], today: Date, wx: { today: string; week: string } = { today: "", week: "" }) {
   const t = ymd(today), tm = ymd(new Date(today.getTime() + DAY));
   // 매월 반복 일정(앱 monthlyHits와 같은 규칙: 시작일 이후 매달 같은 날, 그날이 없으면 말일)
   const monthly = (x: Item, d: string) => {
@@ -99,6 +134,8 @@ function brief(items: Item[], today: Date) {
   const dd = items.filter((x) => x.type === "dday").map((x) => ddayNext(x, today)).filter((o): o is { left: number; label: string } => !!o && remind(o.left))
     .sort((a, b) => a.left - b.left).map((o) => o.label + (o.left === 0 ? " 오늘!" : ` D-${o.left}`));
   const lines = [
+    ...(wx.today ? ["날씨 · " + wx.today] : []),
+    ...(wx.week ? ["주간 · " + wx.week] : []),
     "오늘 · " + (today_.length ? today_.join(" · ") : "일정 없음"),
     ...(tomorrow.length ? ["내일 · " + tomorrow.join(" · ")] : []),
     ...(memo.length ? ["메모 · " + memo.join(" · ")] : []),
@@ -181,7 +218,7 @@ async function runNudges(today: Date) {
 async function sendTo(userId: string, subs: { endpoint: string; p256dh: string; auth: string }[], today: Date) {
   const { data: rows, error } = await sb.from("kbs_items").select("data").eq("user_id", userId).eq("deleted", false);
   if (error) throw error;
-  const payload = JSON.stringify(brief((rows ?? []).map((r) => r.data as Item), today));
+  const payload = JSON.stringify(brief((rows ?? []).map((r) => r.data as Item), today, await wxLines(today)));
   let sent = 0, gone = 0;
   for (const s of subs) {
     try {
