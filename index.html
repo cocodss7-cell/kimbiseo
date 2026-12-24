@@ -6,12 +6,12 @@
 <title>김비서</title>
 <meta name="description" content="음성으로 관리하는 나만의 일정·메모·D-day 비서">
 <meta name="theme-color" content="#FFFFFF">
-<meta name="app-build-version" content="v11.1-weather">
+<meta name="app-build-version" content="v11.2-wispr-default">
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="icon-192.png">
 <link rel="apple-touch-icon" href="icon-192.png">
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.min.css">
-<script>window.APP_BUILD = 'v11.1-weather';</script>
+<script>window.APP_BUILD = 'v11.2-wispr-default';</script>
 <style>
 :root{
   --deep:#0F2419; --yellow:#FFEB3B; --lgreen:#A5D6A7; --orange:#F57F17;
@@ -2295,7 +2295,7 @@ function finishListening(){
 // 1.5초 동안 더 바뀌지 않으면 자동으로 입력(읽어 주기 + 8초 뒤 저장). 손으로 한 글자씩 고치면 자동 입력 취소.
 const WISPR_IDLE_MS = 1500;
 let wisprDictated = false, wisprT = null, wisprLastLen = 0, wisprLastBig = 0;
-function voiceMode(){ try{ return localStorage.getItem('kbs_voice_mode') === 'wispr' ? 'wispr' : 'chrome'; }catch(e){ return 'chrome'; } }
+function voiceMode(){ try{ return localStorage.getItem('kbs_voice_mode') === 'chrome' ? 'chrome' : 'wispr'; }catch(e){ return 'wispr'; } } // v11.2: 기본 = Wispr (설정에서 Chrome 음성을 고른 경우만 예전 방식)
 function setVoiceMode(m){
   try{ localStorage.setItem('kbs_voice_mode', m); }catch(e){}
   applyVoiceMode(); openSettings();
