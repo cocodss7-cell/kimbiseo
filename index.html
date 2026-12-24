@@ -6,12 +6,12 @@
 <title>김비서</title>
 <meta name="description" content="음성으로 관리하는 나만의 일정·메모·D-day 비서">
 <meta name="theme-color" content="#FFFFFF">
-<meta name="app-build-version" content="v11.3.2-stt-why">
+<meta name="app-build-version" content="v11.4-stt-fast">
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="icon-192.png">
 <link rel="apple-touch-icon" href="icon-192.png">
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.min.css">
-<script>window.APP_BUILD = 'v11.3.2-stt-why';</script>
+<script>window.APP_BUILD = 'v11.4-stt-fast';</script>
 <style>
 :root{
   --deep:#0F2419; --yellow:#FFEB3B; --lgreen:#A5D6A7; --orange:#F57F17;
@@ -1642,7 +1642,7 @@ function openSettings(){
     + accountHtml()
     + '<div class="sec"><h3>말로 입력</h3><div class="seg" style="margin-bottom:8px">'
     + [['cloud','고성능 인식'],['chrome','기본 음성'],['wispr','Wispr Flow']].map(([k, l]) => '<button class="' + (voiceMode() === k ? 'on' : '') + '" onclick="setVoiceMode(\'' + k + '\')">' + l + '</button>').join('') + '</div>'
-    + '<div class="muted" style="margin-bottom:10px">' + (voiceMode() === 'wispr' ? '입력칸을 누르고 Wispr로 말하면, 글자가 들어온 뒤 1.5초 지나 자동으로 입력해요(손으로 칠 때는 자동 입력 안 함).' : voiceMode() === 'cloud' ? '마이크·비비를 누르거나 앱을 열면 바로 듣고, 말이 끝나면(1.6초 조용) 서버에서 받아써요. 삼성·구글 인식 대신 Whisper 받아쓰기라 인식률이 높아요 · 말 끝나고 1~3초 걸림 · 로그인 필요. 서버에 GROQ_API_KEY(무료)와 새 kbs-ai 배포가 필요해요.' : '마이크 버튼을 누르고 말해요(폰 내장 삼성·구글 인식). 2.2초 조용하면 끝나요.') + '</div>'
+    + '<div class="muted" style="margin-bottom:10px">' + (voiceMode() === 'wispr' ? '입력칸을 누르고 Wispr로 말하면, 글자가 들어온 뒤 1.5초 지나 자동으로 입력해요(손으로 칠 때는 자동 입력 안 함).' : voiceMode() === 'cloud' ? '마이크·비비를 누르거나 앱을 열면 바로 듣고, 말이 끝나면(1.1초 조용) 서버에서 받아써요. 삼성·구글 인식 대신 Whisper 받아쓰기라 인식률이 높아요 · 말 끝나고 1~3초 걸림 · 로그인 필요. 서버에 GROQ_API_KEY(무료)와 새 kbs-ai 배포가 필요해요.' : '마이크 버튼을 누르고 말해요(폰 내장 삼성·구글 인식). 2.2초 조용하면 끝나요.') + '</div>'
     + '<label style="display:flex;gap:10px;align-items:center"><input type="checkbox" style="width:auto"' + (autoVoiceOn() ? ' checked' : '') + ' onchange="setAutoVoice(this.checked)"> 앱을 열면 바로 말하기 화면</label><div class="muted" style="margin-top:6px">빅스비로 김비서를 열 때 편해요. 다른 앱에 15초 넘게 있다 돌아와도 떠요.</div></div>'
     + '<div class="sec"><h3>비서 ' + BB_NAME + '</h3><label style="display:flex;gap:10px;align-items:center"><input type="checkbox" style="width:auto"' + (secOn() ? ' checked' : '') + ' onchange="setSecOn(this.checked)"> 달력 위에 ' + BB_NAME + ' 보이기</label><div class="muted" style="margin-top:6px">' + BB_NAME + '를 누르면 지금 할 말을 읽어 주고 바로 들어요. 홈 화면 김비서 아이콘을 길게 누르면 [' + BB_NAME + '에게 묻기] 바로가기가 있어요 — 끌어서 홈 화면에 따로 두면 한 번에 말할 수 있어요.</div></div>'
     + installHtml()
@@ -2301,7 +2301,7 @@ function finishListening(){
 // 삼성/구글 내장 인식을 거치지 않음. 듣기 시작·끝은 소리 크기로 판단(말 시작 전 9초까지 기다림, 말 끝나고 1.6초 조용하면 끝, 최대 30초).
 // 서버·로그인 없거나 실패하면 그 한 번은 내장 인식으로.
 var CL = null, clBusy = false, clTok = 0;
-const CL_SILENCE_MS = 1600;
+const CL_SILENCE_MS = 1100; // v11.4: 1.6초 → 1.1초
 function cloudReady(){ return !!(SB && SESSION && navigator.onLine && window.MediaRecorder && navigator.mediaDevices && navigator.mediaDevices.getUserMedia); }
 function cloudHint(){
   // 자주 쓰는 이름(경조사 장부·D-day)을 미리 알려 주면 고유명사 인식이 좋아짐
@@ -2318,6 +2318,7 @@ async function cloudMic(){
   inp.placeholder = '듣고 있어요… 말씀하세요';
   document.getElementById('micBtn').classList.add('on');
   const tok = ++clTok;
+  clWake();
   let stream;
   try{ stream = await navigator.mediaDevices.getUserMedia({audio: {echoCancellation: true, noiseSuppression: true, autoGainControl: true}}); }
   catch(e){ cloudEnd(); toast('마이크 권한을 허용해 주세요'); return; }
@@ -2353,6 +2354,13 @@ async function cloudMic(){
     }, 100);
   }catch(e){}
   if(!vad){ inp.placeholder = '말씀하신 뒤 마이크를 다시 누르세요'; if(!c.timer) c.timer = setInterval(() => { if(CL === c && Date.now() - c.start > 12000) cloudStop(true); }, 300); }
+}
+// 녹음 시작과 동시에 서버를 깨워 둠(잠든 서버가 깨어나는 1~3초를 말하는 동안 처리) — 2분 안에 깨웠으면 생략
+var clWokeAt = 0;
+function clWake(){
+  if(Date.now() - clWokeAt < 120000) return;
+  clWokeAt = Date.now();
+  try{ SB.functions.invoke('kbs-ai', {body: {action: 'ping'}}).catch(() => {}); }catch(e){}
 }
 function cloudStop(send){
   const c = CL; if(!c) return;
@@ -2573,13 +2581,16 @@ async function sbLogout(){
   await SB.auth.signOut(); toast('로그아웃했어요'); openSettings();
 }
 // Claude 호출 (Edge Function kbs-ai). 실패·시간 초과면 null
+// 서버에 Claude 키가 없으면(no_ai_key) 이번 실행 동안은 묻지 않고 바로 규칙 해석 — 받아쓴 뒤 기다림 줄이기
+var aiNoKey = false;
 async function aiCall(body, ms){
-  if(!SB || !SESSION || !navigator.onLine) return null;
+  if(!SB || !SESSION || !navigator.onLine || aiNoKey) return null;
   try{
     const r = await Promise.race([
       SB.functions.invoke('kbs-ai', {body}),
       new Promise(res => setTimeout(() => res({timeout: true}), ms || 8000))
     ]);
+    if(r && r.data && r.data.error === 'no_ai_key') aiNoKey = true;
     if(!r || r.timeout || r.error || !r.data || !r.data.result) return null;
     return r.data.result;
   }catch(e){ return null; }

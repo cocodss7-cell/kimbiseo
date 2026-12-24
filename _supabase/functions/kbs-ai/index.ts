@@ -5,8 +5,7 @@
 // 비밀값: ANTHROPIC_API_KEY (필수), OWNER_EMAIL (선택 — 넣으면 그 이메일 로그인만 허용),
 //         stt용 키 둘 중 하나: GROQ_API_KEY (무료 — Whisper large-v3, 우선 사용) 또는 OPENAI_API_KEY (유료 — gpt-4o-transcribe)
 //         STT_MODEL (선택 — 기본 Groq whisper-large-v3 / OpenAI gpt-4o-transcribe)
-import Anthropic from "npm:@anthropic-ai/sdk@0.130.0";
-import { zodOutputFormat } from "npm:@anthropic-ai/sdk@0.130.0/helpers/zod";
+// Claude SDK는 쓸 때만 불러옴(받아쓰기만 쓸 때 서버가 빨리 깨어나게)
 import { z } from "npm:zod@4.6.5";
 import { createClient } from "npm:@supabase/supabase-js@2.117.2";
 
@@ -20,8 +19,15 @@ const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { ...CORS, "Content-Type": "application/json" } });
 
 // Claude 키가 없어도 함수가 켜지게(받아쓰기만 쓰는 경우) — 쓸 때 만듦
-let _anthropic: Anthropic | null = null;
-const ai = () => (_anthropic ??= new Anthropic({ apiKey: Deno.env.get("ANTHROPIC_API_KEY") }));
+// deno-lint-ignore no-explicit-any
+let _sdk: any = null;
+async function sdk() {
+  if (!_sdk) {
+    const [m, h] = await Promise.all([import("npm:@anthropic-ai/sdk@0.130.0"), import("npm:@anthropic-ai/sdk@0.130.0/helpers/zod")]);
+    _sdk = { client: new m.default({ apiKey: Deno.env.get("ANTHROPIC_API_KEY") }), zodOutputFormat: h.zodOutputFormat };
+  }
+  return _sdk;
+}
 
 const ParseSchema = z.object({
   kind: z.enum(["event", "memo", "dday", "find"]),
@@ -77,6 +83,9 @@ Deno.serve(async (req: Request) => {
   let body: { action?: string; text?: string; today?: string; query?: string; items?: string[]; audio?: string; mime?: string; hint?: string };
   try { body = await req.json(); } catch { return json({ error: "bad json" }, 400); }
 
+  // 깨우기: 앱이 녹음을 시작할 때 미리 불러 서버를 깨워 둠(말하는 동안 준비)
+  if (body.action === "ping") return json({ result: { ok: true } });
+
   // 고성능 인식: 실패해도 200 + {error}로 답함(앱이 이유를 보여 줌)
   if (body.action === "stt") {
     const groq = Deno.env.get("GROQ_API_KEY");
@@ -117,11 +126,11 @@ Deno.serve(async (req: Request) => {
     if (body.action === "parse") {
       const text = String(body.text ?? "").slice(0, 500);
       if (!text.trim()) return json({ error: "empty" }, 400);
-      const res = await ai().messages.parse({
+      const res = await (await sdk()).client.messages.parse({
         model: MODEL,
         max_tokens: 2000,
         system: PARSE_SYSTEM,
-        output_config: { effort: "low", format: zodOutputFormat(ParseSchema) },
+        output_config: { effort: "low", format: (await sdk()).zodOutputFormat(ParseSchema) },
         messages: [{ role: "user", content: `기준일(오늘): ${String(body.today ?? "").slice(0, 40)}\n문장: ${text}` }],
       });
       if (res.stop_reason === "refusal" || !res.parsed_output) return json({ error: "no_result" }, 200);
@@ -133,11 +142,11 @@ Deno.serve(async (req: Request) => {
       const items = (Array.isArray(body.items) ? body.items : []).slice(0, 600).map((s) => String(s).slice(0, 200));
       if (!query.trim()) return json({ error: "empty" }, 400);
       if (!items.length) return json({ result: { answer: "기록이 아직 없어요.", ids: [] } });
-      const res = await ai().messages.parse({
+      const res = await (await sdk()).client.messages.parse({
         model: MODEL,
         max_tokens: 2000,
         system: SEARCH_SYSTEM,
-        output_config: { effort: "low", format: zodOutputFormat(SearchSchema) },
+        output_config: { effort: "low", format: (await sdk()).zodOutputFormat(SearchSchema) },
         messages: [{ role: "user", content: `질문: ${query}\n\n기록 목록:\n${items.join("\n")}` }],
       });
       if (res.stop_reason === "refusal" || !res.parsed_output) return json({ error: "no_result" }, 200);
@@ -146,9 +155,10 @@ Deno.serve(async (req: Request) => {
 
     return json({ error: "unknown action" }, 400); // (앱은 이 경우 kbs-ai 재배포 안내)
   } catch (e) {
-    if (e instanceof Anthropic.RateLimitError) return json({ error: "rate_limit" }, 429);
-    if (e instanceof Anthropic.AuthenticationError) return json({ error: "anthropic_key" }, 500);
-    if (e instanceof Anthropic.APIError) return json({ error: "anthropic", status: e.status }, 502);
+    const st = (e as { status?: number })?.status;
+    if (st === 429) return json({ error: "rate_limit" }, 429);
+    if (st === 401) return json({ error: "anthropic_key" }, 500);
+    if (st) return json({ error: "anthropic", status: st }, 502);
     return json({ error: "server", message: String(e) }, 500);
   }
 });
