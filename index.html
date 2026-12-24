@@ -6,12 +6,12 @@
 <title>김비서</title>
 <meta name="description" content="음성으로 관리하는 나만의 일정·메모·D-day 비서">
 <meta name="theme-color" content="#FFFFFF">
-<meta name="app-build-version" content="v11.2-wispr-default">
+<meta name="app-build-version" content="v11.3-cloud-stt">
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="icon-192.png">
 <link rel="apple-touch-icon" href="icon-192.png">
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.min.css">
-<script>window.APP_BUILD = 'v11.2-wispr-default';</script>
+<script>window.APP_BUILD = 'v11.3-cloud-stt';</script>
 <style>
 :root{
   --deep:#0F2419; --yellow:#FFEB3B; --lgreen:#A5D6A7; --orange:#F57F17;
@@ -1641,8 +1641,8 @@ function openSettings(){
     + '</div></div>'
     + accountHtml()
     + '<div class="sec"><h3>말로 입력</h3><div class="seg" style="margin-bottom:8px">'
-    + [['chrome','Chrome 음성'],['wispr','Wispr Flow']].map(([k, l]) => '<button class="' + (voiceMode() === k ? 'on' : '') + '" onclick="setVoiceMode(\'' + k + '\')">' + l + '</button>').join('') + '</div>'
-    + '<div class="muted" style="margin-bottom:10px">' + (voiceMode() === 'wispr' ? '입력칸을 누르고 Wispr로 말하면, 글자가 들어온 뒤 1.5초 지나 자동으로 입력해요(손으로 칠 때는 자동 입력 안 함).' : '마이크 버튼을 누르고 말해요. 2.2초 조용하면 끝나요.') + '</div>'
+    + [['cloud','고성능 인식'],['chrome','기본 음성'],['wispr','Wispr Flow']].map(([k, l]) => '<button class="' + (voiceMode() === k ? 'on' : '') + '" onclick="setVoiceMode(\'' + k + '\')">' + l + '</button>').join('') + '</div>'
+    + '<div class="muted" style="margin-bottom:10px">' + (voiceMode() === 'wispr' ? '입력칸을 누르고 Wispr로 말하면, 글자가 들어온 뒤 1.5초 지나 자동으로 입력해요(손으로 칠 때는 자동 입력 안 함).' : voiceMode() === 'cloud' ? '마이크·비비를 누르거나 앱을 열면 바로 듣고, 말이 끝나면(1.6초 조용) 서버에서 받아써요. 삼성·구글 인식 대신 OpenAI 받아쓰기라 인식률이 높아요 · 말 끝나고 1~3초 걸림 · 로그인 필요. 서버에 OPENAI_API_KEY와 새 kbs-ai 배포가 필요해요.' : '마이크 버튼을 누르고 말해요(폰 내장 삼성·구글 인식). 2.2초 조용하면 끝나요.') + '</div>'
     + '<label style="display:flex;gap:10px;align-items:center"><input type="checkbox" style="width:auto"' + (autoVoiceOn() ? ' checked' : '') + ' onchange="setAutoVoice(this.checked)"> 앱을 열면 바로 말하기 화면</label><div class="muted" style="margin-top:6px">빅스비로 김비서를 열 때 편해요. 다른 앱에 15초 넘게 있다 돌아와도 떠요.</div></div>'
     + '<div class="sec"><h3>비서 ' + BB_NAME + '</h3><label style="display:flex;gap:10px;align-items:center"><input type="checkbox" style="width:auto"' + (secOn() ? ' checked' : '') + ' onchange="setSecOn(this.checked)"> 달력 위에 ' + BB_NAME + ' 보이기</label><div class="muted" style="margin-top:6px">' + BB_NAME + '를 누르면 지금 할 말을 읽어 주고 바로 들어요. 홈 화면 김비서 아이콘을 길게 누르면 [' + BB_NAME + '에게 묻기] 바로가기가 있어요 — 끌어서 홈 화면에 따로 두면 한 번에 말할 수 있어요.</div></div>'
     + installHtml()
@@ -2207,6 +2207,12 @@ const REC_SILENCE_MS = 2200, REC_FIRST_WAIT_MS = 9000, REC_MAX_MS = 30000;
 let recWanted = false, recText = '', recSession = '', recStartAt = 0, recLastAt = 0, recSilenceT = null, recMaxT = null;
 function toggleMic(){
   if(voiceMode() === 'wispr' && !recOn && !recWanted){ focusAskForWispr(); return; }
+  if(CL){ cloudStop(true); return; }   // 고성능 인식 중 마이크 = 지금 보내기
+  if(clBusy) return;                   // 알아듣는 중
+  if(voiceMode() === 'cloud' && !recOn && !recWanted){
+    if(cloudReady()){ cloudMic(); return; }
+    toast(SESSION ? '인터넷이 없어 이번엔 기본 음성으로 들어요' : '고성능 인식은 로그인이 필요해요 — 이번엔 기본 음성으로');
+  }
   if(recOn || recWanted){ endListening(); return; }
   const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
   if(!SR){ toast('이 브라우저는 음성 입력을 지원하지 않아요 — 키보드 마이크(Wispr Flow)를 써 주세요'); document.getElementById('askInput').focus(); return; }
@@ -2268,6 +2274,7 @@ function cancelListening(){
   if(!recOn) return;
   recText = ''; recSession = '';
   recOn = false; recWanted = false; clearTimeout(recSilenceT); clearTimeout(recMaxT);
+  cloudCancel(); clBusy = false;
   try{ REC && REC.abort(); }catch(e){}
   document.getElementById('micBtn').classList.remove('on');
   document.getElementById('voiceGate').classList.add('hidden');
@@ -2290,16 +2297,119 @@ function finishListening(){
   else { inp.value = recBase; if(Date.now() - recStartAt > 1500) toast('말씀이 안 들렸어요'); } // 말이 없으면 써 둔 글자 그대로(자동 저장 안 함)
 }
 
+// ---------- 고성능 인식 (v11.3 — 녹음 → 서버 kbs-ai(stt) → OpenAI 받아쓰기) ----------
+// 삼성/구글 내장 인식을 거치지 않음. 듣기 시작·끝은 소리 크기로 판단(말 시작 전 9초까지 기다림, 말 끝나고 1.6초 조용하면 끝, 최대 30초).
+// 서버·로그인 없거나 실패하면 그 한 번은 내장 인식으로.
+var CL = null, clBusy = false, clTok = 0;
+const CL_SILENCE_MS = 1600;
+function cloudReady(){ return !!(SB && SESSION && navigator.onLine && window.MediaRecorder && navigator.mediaDevices && navigator.mediaDevices.getUserMedia); }
+function cloudHint(){
+  // 자주 쓰는 이름(경조사 장부·D-day)을 미리 알려 주면 고유명사 인식이 좋아짐
+  const names = [];
+  try{
+    giftPeople().slice(0, 40).forEach(p => p.nm && names.push(p.nm));
+    live().filter(x => x.type === 'dday').forEach(x => x.title && names.push(x.title));
+  }catch(e){}
+  return ('개인 일정 비서에게 하는 말. 예: 10월 16일 오후 6시 면접 넣어줘, 내일 날씨 어때, 이번 주 일정 알려줘. 자주 나오는 이름: ' + [...new Set(names)].join(', ')).slice(0, 600);
+}
+async function cloudMic(){
+  const inp = document.getElementById('askInput');
+  recOn = true; recWanted = true; recText = ''; recBase = inp.value.trim(); recStartAt = Date.now();
+  inp.placeholder = '듣고 있어요… 말씀하세요';
+  document.getElementById('micBtn').classList.add('on');
+  const tok = ++clTok;
+  let stream;
+  try{ stream = await navigator.mediaDevices.getUserMedia({audio: {echoCancellation: true, noiseSuppression: true, autoGainControl: true}}); }
+  catch(e){ cloudEnd(); toast('마이크 권한을 허용해 주세요'); return; }
+  if(tok !== clTok || !recOn){ stream.getTracks().forEach(t => t.stop()); return; } // 그 사이 취소됨
+  const mime = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg;codecs=opus'].find(t => MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported(t)) || '';
+  let rec;
+  try{ rec = mime ? new MediaRecorder(stream, {mimeType: mime, audioBitsPerSecond: 32000}) : new MediaRecorder(stream); }
+  catch(e){ stream.getTracks().forEach(t => t.stop()); cloudEnd(); toast('녹음을 시작하지 못했어요'); return; }
+  const c = CL = {tok, stream, rec, chunks: [], spoke: false, lastLoud: 0, start: Date.now(), send: true, mime: rec.mimeType || mime || 'audio/webm'};
+  rec.ondataavailable = e => { if(e.data && e.data.size) c.chunks.push(e.data); };
+  rec.onstop = () => cloudSend(c);
+  rec.start(250);
+  document.getElementById('voiceGate').classList.add('hidden');
+  // 소리 크기로 말 시작·끝 판단
+  let vad = false;
+  try{
+    const AC = window.AudioContext || window.webkitAudioContext;
+    const ctx = new AC(); try{ await ctx.resume(); }catch(_){}
+    const an = ctx.createAnalyser(); an.fftSize = 1024; ctx.createMediaStreamSource(stream).connect(an);
+    c.ctx = ctx; vad = ctx.state === 'running';
+    const buf = new Float32Array(an.fftSize); let floor = 0.01;
+    c.timer = setInterval(() => {
+      if(CL !== c) return;
+      const now = Date.now();
+      if(ctx.state === 'running'){
+        an.getFloatTimeDomainData(buf); let s = 0; for(let i = 0; i < buf.length; i++) s += buf[i] * buf[i];
+        const rms = Math.sqrt(s / buf.length), thr = Math.max(0.018, floor * 2.8);
+        if(rms > thr){ c.spoke = true; c.lastLoud = now; } else floor = floor * 0.95 + rms * 0.05; // 주변 소음 수준 따라가기
+        if(c.spoke && now - c.lastLoud > CL_SILENCE_MS) return cloudStop(true);
+        if(!c.spoke && now - c.start > REC_FIRST_WAIT_MS) return cloudStop(false);
+      } else if(now - c.start > 12000) return cloudStop(true); // 소리 크기를 못 재는 기기: 12초 뒤 보냄(마이크 다시 누르면 바로)
+      if(now - c.start > REC_MAX_MS) cloudStop(true);
+    }, 100);
+  }catch(e){}
+  if(!vad){ inp.placeholder = '말씀하신 뒤 마이크를 다시 누르세요'; if(!c.timer) c.timer = setInterval(() => { if(CL === c && Date.now() - c.start > 12000) cloudStop(true); }, 300); }
+}
+function cloudStop(send){
+  const c = CL; if(!c) return;
+  CL = null; c.send = send; clearInterval(c.timer);
+  try{ c.ctx && c.ctx.close(); }catch(e){}
+  try{ if(c.rec.state !== 'inactive') c.rec.stop(); else cloudSend(c); }catch(e){ cloudSend(c); }
+  try{ c.stream.getTracks().forEach(t => t.stop()); }catch(e){}
+}
+function cloudEnd(){ // 듣기 표시 정리
+  recOn = false; recWanted = false; clBusy = false;
+  document.getElementById('micBtn').classList.remove('on');
+  applyVoiceMode();
+}
+function blobB64(blob){ return new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(',')[1] || ''); r.onerror = rej; r.readAsDataURL(blob); }); }
+async function cloudSend(c){
+  if(c.sent) return; c.sent = true;
+  const inp = document.getElementById('askInput');
+  if(!c.send || c.tok !== clTok || !recOn){
+    if(c.tok === clTok && recOn){ cloudEnd(); inp.value = recBase; if(!c.spoke) toast('말씀이 안 들렸어요'); }
+    return;
+  }
+  const blob = new Blob(c.chunks, {type: c.mime});
+  if(blob.size < 1500){ cloudEnd(); inp.value = recBase; toast('말씀이 안 들렸어요'); return; }
+  clBusy = true; inp.placeholder = '알아듣는 중…';
+  let out = null;
+  try{
+    const audio = await blobB64(blob);
+    const r = await Promise.race([
+      SB.functions.invoke('kbs-ai', {body: {action: 'stt', audio, mime: c.mime, hint: cloudHint()}}),
+      new Promise(res => setTimeout(() => res({timeout: true}), 20000))
+    ]);
+    const st = r && r.error && r.error.context && r.error.context.status;
+    out = r && r.data ? r.data : {error: r && r.timeout ? 'timeout' : st === 400 ? 'unknown_action' : st === 401 ? 'login' : 'server'};
+  }catch(e){ out = {error: 'server'}; }
+  if(c.tok !== clTok || !recOn) return; // 기다리는 동안 화면 눌러 취소함
+  cloudEnd();
+  const text = out && out.result && String(out.result.text || '').trim();
+  if(text){ inp.value = (recBase ? recBase + ' ' : '') + text; onAsk(true); return; }
+  inp.value = recBase;
+  const why = {no_stt_key: '서버에 OPENAI_API_KEY가 아직 없어요', timeout: '서버 응답이 늦어요', unknown_action: 'kbs-ai 함수를 새로 배포해야 해요', login: '다시 로그인해 주세요', stt_api: 'OpenAI 오류(' + (out && out.status) + ') — 키·결제 확인'}[out && out.error] || (out && out.result ? '말씀이 안 들렸어요' : '고성능 인식 실패');
+  toast(why + ' — 다시 말씀해 주세요', 5000);
+}
+function cloudCancel(){ // 화면 눌러 듣기 끄기
+  clTok++;
+  if(CL){ const c = CL; CL = null; clearInterval(c.timer); try{ c.ctx && c.ctx.close(); }catch(e){} try{ c.rec.state !== 'inactive' && c.rec.stop(); }catch(e){} try{ c.stream.getTracks().forEach(t => t.stop()); }catch(e){} }
+}
+
 // ---------- Wispr Flow 모드 ----------
 // Wispr는 키보드·떠 있는 버튼으로 입력칸에 받아쓴 글자를 한꺼번에 넣어 줌 → 한 번에 6글자 이상 늘면 받아쓰기로 보고,
 // 1.5초 동안 더 바뀌지 않으면 자동으로 입력(읽어 주기 + 8초 뒤 저장). 손으로 한 글자씩 고치면 자동 입력 취소.
 const WISPR_IDLE_MS = 1500;
 let wisprDictated = false, wisprT = null, wisprLastLen = 0, wisprLastBig = 0;
-function voiceMode(){ try{ return localStorage.getItem('kbs_voice_mode') === 'chrome' ? 'chrome' : 'wispr'; }catch(e){ return 'wispr'; } } // v11.2: 기본 = Wispr (설정에서 Chrome 음성을 고른 경우만 예전 방식)
+function voiceMode(){ try{ const m = localStorage.getItem('kbs_voice_mode'); return m === 'wispr' || m === 'cloud' ? m : 'chrome'; }catch(e){ return 'chrome'; } } // v11.3: 기본 = 내장 음성(v11.2 Wispr 기본 되돌림), 고성능 인식(cloud)은 설정에서 선택
 function setVoiceMode(m){
   try{ localStorage.setItem('kbs_voice_mode', m); }catch(e){}
   applyVoiceMode(); openSettings();
-  toast(m === 'wispr' ? 'Wispr 모드 — 입력칸을 누르고 Wispr로 말하세요' : 'Chrome 음성 모드');
+  toast(m === 'wispr' ? 'Wispr 모드 — 입력칸을 누르고 Wispr로 말하세요' : m === 'cloud' ? '고성능 인식 — 마이크를 누르면 바로 들어요' : '기본 음성 모드');
 }
 function applyVoiceMode(){
   const inp = document.getElementById('askInput');

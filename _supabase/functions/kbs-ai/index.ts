@@ -1,7 +1,9 @@
 // 김비서 AI 함수 (Supabase Edge Function: kbs-ai)
 // - parse : 말한 문장 → 일정/메모/D-day/찾기 로 해석
 // - search: 기억나는 말 → 비슷한 뜻의 일정·메모 찾기
-// 비밀값: ANTHROPIC_API_KEY (필수), OWNER_EMAIL (선택 — 넣으면 그 이메일 로그인만 허용)
+// - stt   : 녹음(base64) → 글자 (OpenAI 받아쓰기, v11.3 고성능 인식)
+// 비밀값: ANTHROPIC_API_KEY (필수), OWNER_EMAIL (선택 — 넣으면 그 이메일 로그인만 허용),
+//         OPENAI_API_KEY (stt용), STT_MODEL (선택 — 기본 gpt-4o-transcribe, 더 싸게는 gpt-4o-mini-transcribe)
 import Anthropic from "npm:@anthropic-ai/sdk@0.130.0";
 import { zodOutputFormat } from "npm:@anthropic-ai/sdk@0.130.0/helpers/zod";
 import { z } from "npm:zod@4.6.5";
@@ -69,8 +71,40 @@ Deno.serve(async (req: Request) => {
   const user = await ownerOf(req);
   if (!user) return json({ error: "unauthorized" }, 401);
 
-  let body: { action?: string; text?: string; today?: string; query?: string; items?: string[] };
+  let body: { action?: string; text?: string; today?: string; query?: string; items?: string[]; audio?: string; mime?: string; hint?: string };
   try { body = await req.json(); } catch { return json({ error: "bad json" }, 400); }
+
+  // 고성능 인식: 실패해도 200 + {error}로 답함(앱이 이유를 보여 줌)
+  if (body.action === "stt") {
+    const key = Deno.env.get("OPENAI_API_KEY");
+    if (!key) return json({ error: "no_stt_key" });
+    const b64 = String(body.audio ?? "");
+    if (!b64 || b64.length > 8_000_000) return json({ error: "audio_size" });
+    try {
+      const bin = atob(b64);
+      const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      const mime = String(body.mime ?? "audio/webm").split(";")[0].trim() || "audio/webm";
+      const ext = mime.includes("mp4") ? "mp4" : mime.includes("ogg") ? "ogg" : mime.includes("wav") ? "wav" : mime.includes("mpeg") ? "mp3" : "webm";
+      const fd = new FormData();
+      fd.append("file", new Blob([bytes], { type: mime }), "voice." + ext);
+      fd.append("model", Deno.env.get("STT_MODEL") || "gpt-4o-transcribe");
+      fd.append("language", "ko");
+      fd.append("response_format", "json");
+      const hint = String(body.hint ?? "").slice(0, 800);
+      if (hint) fd.append("prompt", hint);
+      const r = await fetch("https://api.openai.com/v1/audio/transcriptions", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${key}` },
+        body: fd,
+      });
+      if (!r.ok) return json({ error: "stt_api", status: r.status, message: (await r.text()).slice(0, 300) });
+      const j = await r.json();
+      return json({ result: { text: String(j.text ?? "").trim() } });
+    } catch (e) {
+      return json({ error: "stt_server", message: String(e).slice(0, 300) });
+    }
+  }
 
   try {
     if (body.action === "parse") {
@@ -103,7 +137,7 @@ Deno.serve(async (req: Request) => {
       return json({ result: res.parsed_output });
     }
 
-    return json({ error: "unknown action" }, 400);
+    return json({ error: "unknown action" }, 400); // (앱은 이 경우 kbs-ai 재배포 안내)
   } catch (e) {
     if (e instanceof Anthropic.RateLimitError) return json({ error: "rate_limit" }, 429);
     if (e instanceof Anthropic.AuthenticationError) return json({ error: "anthropic_key" }, 500);
