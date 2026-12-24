@@ -3,7 +3,8 @@
 // - search: 기억나는 말 → 비슷한 뜻의 일정·메모 찾기
 // - stt   : 녹음(base64) → 글자 (OpenAI 받아쓰기, v11.3 고성능 인식)
 // 비밀값: ANTHROPIC_API_KEY (필수), OWNER_EMAIL (선택 — 넣으면 그 이메일 로그인만 허용),
-//         OPENAI_API_KEY (stt용), STT_MODEL (선택 — 기본 gpt-4o-transcribe, 더 싸게는 gpt-4o-mini-transcribe)
+//         stt용 키 둘 중 하나: GROQ_API_KEY (무료 — Whisper large-v3, 우선 사용) 또는 OPENAI_API_KEY (유료 — gpt-4o-transcribe)
+//         STT_MODEL (선택 — 기본 Groq whisper-large-v3 / OpenAI gpt-4o-transcribe)
 import Anthropic from "npm:@anthropic-ai/sdk@0.130.0";
 import { zodOutputFormat } from "npm:@anthropic-ai/sdk@0.130.0/helpers/zod";
 import { z } from "npm:zod@4.6.5";
@@ -76,8 +77,10 @@ Deno.serve(async (req: Request) => {
 
   // 고성능 인식: 실패해도 200 + {error}로 답함(앱이 이유를 보여 줌)
   if (body.action === "stt") {
-    const key = Deno.env.get("OPENAI_API_KEY");
+    const groq = Deno.env.get("GROQ_API_KEY");
+    const key = groq || Deno.env.get("OPENAI_API_KEY");
     if (!key) return json({ error: "no_stt_key" });
+    const sttUrl = groq ? "https://api.groq.com/openai/v1/audio/transcriptions" : "https://api.openai.com/v1/audio/transcriptions";
     const b64 = String(body.audio ?? "");
     if (!b64 || b64.length > 8_000_000) return json({ error: "audio_size" });
     try {
@@ -88,12 +91,12 @@ Deno.serve(async (req: Request) => {
       const ext = mime.includes("mp4") ? "mp4" : mime.includes("ogg") ? "ogg" : mime.includes("wav") ? "wav" : mime.includes("mpeg") ? "mp3" : "webm";
       const fd = new FormData();
       fd.append("file", new Blob([bytes], { type: mime }), "voice." + ext);
-      fd.append("model", Deno.env.get("STT_MODEL") || "gpt-4o-transcribe");
+      fd.append("model", Deno.env.get("STT_MODEL") || (groq ? "whisper-large-v3" : "gpt-4o-transcribe"));
       fd.append("language", "ko");
       fd.append("response_format", "json");
-      const hint = String(body.hint ?? "").slice(0, 800);
+      const hint = String(body.hint ?? "").slice(0, groq ? 400 : 800); // Whisper는 앞말(prompt) 224토큰까지
       if (hint) fd.append("prompt", hint);
-      const r = await fetch("https://api.openai.com/v1/audio/transcriptions", {
+      const r = await fetch(sttUrl, {
         method: "POST",
         headers: { Authorization: `Bearer ${key}` },
         body: fd,

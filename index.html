@@ -6,12 +6,12 @@
 <title>김비서</title>
 <meta name="description" content="음성으로 관리하는 나만의 일정·메모·D-day 비서">
 <meta name="theme-color" content="#FFFFFF">
-<meta name="app-build-version" content="v11.3-cloud-stt">
+<meta name="app-build-version" content="v11.3.1-groq">
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="icon-192.png">
 <link rel="apple-touch-icon" href="icon-192.png">
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.min.css">
-<script>window.APP_BUILD = 'v11.3-cloud-stt';</script>
+<script>window.APP_BUILD = 'v11.3.1-groq';</script>
 <style>
 :root{
   --deep:#0F2419; --yellow:#FFEB3B; --lgreen:#A5D6A7; --orange:#F57F17;
@@ -1642,7 +1642,7 @@ function openSettings(){
     + accountHtml()
     + '<div class="sec"><h3>말로 입력</h3><div class="seg" style="margin-bottom:8px">'
     + [['cloud','고성능 인식'],['chrome','기본 음성'],['wispr','Wispr Flow']].map(([k, l]) => '<button class="' + (voiceMode() === k ? 'on' : '') + '" onclick="setVoiceMode(\'' + k + '\')">' + l + '</button>').join('') + '</div>'
-    + '<div class="muted" style="margin-bottom:10px">' + (voiceMode() === 'wispr' ? '입력칸을 누르고 Wispr로 말하면, 글자가 들어온 뒤 1.5초 지나 자동으로 입력해요(손으로 칠 때는 자동 입력 안 함).' : voiceMode() === 'cloud' ? '마이크·비비를 누르거나 앱을 열면 바로 듣고, 말이 끝나면(1.6초 조용) 서버에서 받아써요. 삼성·구글 인식 대신 OpenAI 받아쓰기라 인식률이 높아요 · 말 끝나고 1~3초 걸림 · 로그인 필요. 서버에 OPENAI_API_KEY와 새 kbs-ai 배포가 필요해요.' : '마이크 버튼을 누르고 말해요(폰 내장 삼성·구글 인식). 2.2초 조용하면 끝나요.') + '</div>'
+    + '<div class="muted" style="margin-bottom:10px">' + (voiceMode() === 'wispr' ? '입력칸을 누르고 Wispr로 말하면, 글자가 들어온 뒤 1.5초 지나 자동으로 입력해요(손으로 칠 때는 자동 입력 안 함).' : voiceMode() === 'cloud' ? '마이크·비비를 누르거나 앱을 열면 바로 듣고, 말이 끝나면(1.6초 조용) 서버에서 받아써요. 삼성·구글 인식 대신 Whisper 받아쓰기라 인식률이 높아요 · 말 끝나고 1~3초 걸림 · 로그인 필요. 서버에 GROQ_API_KEY(무료)와 새 kbs-ai 배포가 필요해요.' : '마이크 버튼을 누르고 말해요(폰 내장 삼성·구글 인식). 2.2초 조용하면 끝나요.') + '</div>'
     + '<label style="display:flex;gap:10px;align-items:center"><input type="checkbox" style="width:auto"' + (autoVoiceOn() ? ' checked' : '') + ' onchange="setAutoVoice(this.checked)"> 앱을 열면 바로 말하기 화면</label><div class="muted" style="margin-top:6px">빅스비로 김비서를 열 때 편해요. 다른 앱에 15초 넘게 있다 돌아와도 떠요.</div></div>'
     + '<div class="sec"><h3>비서 ' + BB_NAME + '</h3><label style="display:flex;gap:10px;align-items:center"><input type="checkbox" style="width:auto"' + (secOn() ? ' checked' : '') + ' onchange="setSecOn(this.checked)"> 달력 위에 ' + BB_NAME + ' 보이기</label><div class="muted" style="margin-top:6px">' + BB_NAME + '를 누르면 지금 할 말을 읽어 주고 바로 들어요. 홈 화면 김비서 아이콘을 길게 누르면 [' + BB_NAME + '에게 묻기] 바로가기가 있어요 — 끌어서 홈 화면에 따로 두면 한 번에 말할 수 있어요.</div></div>'
     + installHtml()
@@ -2392,7 +2392,7 @@ async function cloudSend(c){
   const text = out && out.result && String(out.result.text || '').trim();
   if(text){ inp.value = (recBase ? recBase + ' ' : '') + text; onAsk(true); return; }
   inp.value = recBase;
-  const why = {no_stt_key: '서버에 OPENAI_API_KEY가 아직 없어요', timeout: '서버 응답이 늦어요', unknown_action: 'kbs-ai 함수를 새로 배포해야 해요', login: '다시 로그인해 주세요', stt_api: 'OpenAI 오류(' + (out && out.status) + ') — 키·결제 확인'}[out && out.error] || (out && out.result ? '말씀이 안 들렸어요' : '고성능 인식 실패');
+  const why = {no_stt_key: '서버에 받아쓰기 키(GROQ_API_KEY)가 아직 없어요', timeout: '서버 응답이 늦어요', unknown_action: 'kbs-ai 함수를 새로 배포해야 해요', login: '다시 로그인해 주세요', stt_api: '받아쓰기 서버 오류(' + (out && out.status) + ') — 키 확인'}[out && out.error] || (out && out.result ? '말씀이 안 들렸어요' : '고성능 인식 실패');
   toast(why + ' — 다시 말씀해 주세요', 5000);
 }
 function cloudCancel(){ // 화면 눌러 듣기 끄기
