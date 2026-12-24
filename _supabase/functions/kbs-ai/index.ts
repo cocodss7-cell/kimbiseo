@@ -19,7 +19,9 @@ const CORS = {
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { ...CORS, "Content-Type": "application/json" } });
 
-const anthropic = new Anthropic({ apiKey: Deno.env.get("ANTHROPIC_API_KEY") });
+// Claude 키가 없어도 함수가 켜지게(받아쓰기만 쓰는 경우) — 쓸 때 만듦
+let _anthropic: Anthropic | null = null;
+const ai = () => (_anthropic ??= new Anthropic({ apiKey: Deno.env.get("ANTHROPIC_API_KEY") }));
 
 const ParseSchema = z.object({
   kind: z.enum(["event", "memo", "dday", "find"]),
@@ -109,11 +111,13 @@ Deno.serve(async (req: Request) => {
     }
   }
 
+  if (!Deno.env.get("ANTHROPIC_API_KEY")) return json({ error: "no_ai_key" }); // 앱은 규칙 해석으로 대신함
+
   try {
     if (body.action === "parse") {
       const text = String(body.text ?? "").slice(0, 500);
       if (!text.trim()) return json({ error: "empty" }, 400);
-      const res = await anthropic.messages.parse({
+      const res = await ai().messages.parse({
         model: MODEL,
         max_tokens: 2000,
         system: PARSE_SYSTEM,
@@ -129,7 +133,7 @@ Deno.serve(async (req: Request) => {
       const items = (Array.isArray(body.items) ? body.items : []).slice(0, 600).map((s) => String(s).slice(0, 200));
       if (!query.trim()) return json({ error: "empty" }, 400);
       if (!items.length) return json({ result: { answer: "기록이 아직 없어요.", ids: [] } });
-      const res = await anthropic.messages.parse({
+      const res = await ai().messages.parse({
         model: MODEL,
         max_tokens: 2000,
         system: SEARCH_SYSTEM,
