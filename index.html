@@ -6,12 +6,12 @@
 <title>김비서</title>
 <meta name="description" content="음성으로 관리하는 나만의 일정·메모·D-day 비서">
 <meta name="theme-color" content="#FFFFFF">
-<meta name="app-build-version" content="v11.5-holidays">
+<meta name="app-build-version" content="v11.6-my-info">
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="icon-192.png">
 <link rel="apple-touch-icon" href="icon-192.png">
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.min.css">
-<script>window.APP_BUILD = 'v11.5-holidays';</script>
+<script>window.APP_BUILD = 'v11.6-my-info';</script>
 <style>
 :root{
   --deep:#0F2419; --yellow:#FFEB3B; --lgreen:#A5D6A7; --orange:#F57F17;
@@ -279,6 +279,15 @@ body.mini{padding-bottom:96px}
 .chip{border:1px solid var(--line);background:var(--card);color:var(--sub);border-radius:999px;padding:5px 12px;font-size:13px;font-weight:600;cursor:pointer}
 .chip.on{background:var(--text);border-color:var(--text);color:var(--card)}
 .refcard{background:var(--cell);border-radius:12px;padding:12px 14px;margin-bottom:8px}
+.me-row{display:flex;align-items:center;gap:8px;padding:7px 0;border-top:1px solid var(--line)}
+.me-ck input{width:18px;height:18px}
+.me-v{flex:1;min-width:0;display:flex;flex-direction:column}.me-v span{font-size:12px}.me-v b{word-break:break-all}
+.me-pre{white-space:pre-wrap;font:inherit;font-size:13px;background:var(--card);border-radius:10px;padding:10px;margin:8px 0;color:var(--sub)}
+.me-file{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:8px 0;border-top:1px solid var(--line)}
+.me-thumb{width:64px;height:48px;object-fit:cover;border-radius:8px;background:var(--card)}
+.me-empty{display:flex;align-items:center;justify-content:center;font-size:12px;color:var(--sub)}
+.me-fl{flex:1;min-width:120px;display:flex;flex-direction:column}.me-fl span{font-size:12px}
+.me-fb{display:flex;gap:6px;flex-wrap:wrap}
 .refcard h4{margin:0 0 6px;font-size:15px} .refcard .rb{white-space:pre-wrap;line-height:1.55;font-size:14px}
 .linkbtn{display:flex;justify-content:space-between;align-items:center;gap:10px;background:var(--cell);border-radius:12px;padding:14px;margin-bottom:8px;text-decoration:none;color:var(--text);font-weight:700}
 .linkbtn small{color:var(--sub);font-weight:500;word-break:break-all}
@@ -1170,8 +1179,8 @@ const gifts = () => live().filter(x => x.type === 'gift');
 const refs  = () => live().filter(x => x.type === 'ref').sort((a, b) => (a.ord || 0) - (b.ord || 0));
 const links = () => live().filter(x => x.type === 'link').sort((a, b) => (a.created || 0) - (b.created || 0));
 function renderMore(){
-  const subs = [['gift','경조사 장부'],['ref','회사 규정'],['year','연간 정리'],['link','바로가기']];
-  let h = '<div class="panel">' + panelHead('서랍', '경조사 장부 · 회사 규정 · 연간 정리 · 자주 가는 곳')
+  const subs = [['gift','경조사 장부'],['me','내 정보'],['ref','회사 규정'],['year','연간 정리'],['link','바로가기']];
+  let h = '<div class="panel">' + panelHead('서랍', '경조사 장부 · 내 정보 · 회사 규정 · 연간 정리 · 자주 가는 곳')
     + '<div class="seg" style="margin-bottom:14px">' + subs.map(([k, l]) => '<button class="' + (moreSub === k ? 'on' : '') + '" onclick="moreSub=\'' + k + '\';renderMore()">' + l + '</button>').join('') + '</div>';
   if(moreSub === 'gift') h += '<div class="row" style="flex-wrap:nowrap;margin-bottom:10px"><div class="search" style="flex:1;margin:0">' + IC.search + '<input id="giftInput" placeholder="이름·관계·메모로 찾기" value="' + esc(giftQ) + '" oninput="giftQ=this.value;renderDrawerBody()"></div><button class="btn pri" onclick="editGift(null)">+ 기록</button></div>'
     + '<div class="seg" style="margin-bottom:12px">' + [['name','이름순'],['in','받은 순'],['out','낸 순'],['recent','최근']].map(([k, l]) => '<button class="' + (giftSort === k ? 'on' : '') + '" onclick="giftSort=\'' + k + '\';renderMore()">' + l + '</button>').join('') + '</div>';
@@ -1194,6 +1203,7 @@ function renderDrawerBody(){
   if(moreSub === 'gift') box.innerHTML = giftListHtml();
   else if(moreSub === 'ref'){ box.innerHTML = refListHtml(); calcLeave(); }
   else if(moreSub === 'year') box.innerHTML = yearHtml();
+  else if(moreSub === 'me') box.innerHTML = meHtml();
   else box.innerHTML = linkListHtml();
 }
 // ---------- 연간 정리 (v10.22) — 1년 일정을 회사(분야별)·내 사업·개인으로 나눠 보고서 쓰기 좋게 ----------
@@ -1434,6 +1444,105 @@ function calcLeave(){
   if(st.list.length) h += '<div class="muted" style="margin-top:4px;line-height:1.6">' + st.list.map(x => '<span style="cursor:pointer;white-space:nowrap" onclick="openItem(\'' + x.id + '\')"><span class="tag lv">' + esc(LEAVE_NAME[x.leave]) + '</span>' + fmtDate(x.date) + '</span>').join(' ') + '</div>';
   box.innerHTML = h;
 }
+// ---------- 내 정보 (v11.6) — 광고주에게 보내는 이름·연락처·계좌·주민번호, 통장사본·신분증 사진을 한 번에 복사·보내기 ----------
+// 개인정보라 서버·다른 기기로 넘기지 않고 이 기기에만 저장: 글자 = localStorage kbs_me, 사진 = IndexedDB kbs_me(files)
+const ME_FIELDS = [['name','성함','김비서'],['phone','연락처','010-0000-0000'],['email','이메일','me@example.com'],['bank','은행','국민은행'],['acct','계좌번호','000000-00-000000'],['holder','예금주','이름'],['rrn','주민번호','3.3% 신고할 때만'],['biz','사업자번호','부가세 포함일 때'],['addr','주소','선택']];
+const ME_PRESETS = [['계좌만', ['acct']], ['계약서 정보', ['name','phone','email','acct']], ['3.3% 신고용', ['name','rrn','acct']], ['사업자 정산', ['name','biz','acct']]];
+let meEdit = false, meShowRrn = false, meFilesCache = null, meSel = null;
+function meGet(){ try{ return JSON.parse(localStorage.getItem('kbs_me') || '{}') || {}; }catch(e){ return {}; } }
+function meSet(o){ try{ localStorage.setItem('kbs_me', JSON.stringify(o)); }catch(e){ toast('저장하지 못했어요'); } }
+function meAcctLine(m){ return [m.bank, m.acct].filter(Boolean).join(' ') + (m.holder ? ' (예금주 ' + m.holder + ')' : ''); }
+function meLine(k, m){
+  if(k === 'acct') return m.acct ? '입금 계좌: ' + meAcctLine(m) : '';
+  const f = ME_FIELDS.find(x => x[0] === k); return f && m[k] ? f[1] + ': ' + m[k] : '';
+}
+function meSelGet(){ if(meSel) return meSel; try{ meSel = JSON.parse(localStorage.getItem('kbs_me_sel') || 'null'); }catch(e){} return meSel || (meSel = ['name','phone','email','acct']); }
+function meText(keys){ const m = meGet(); return keys.map(k => meLine(k, m)).filter(Boolean).join('\n'); }
+async function meCopy(t, what){
+  if(!t){ toast('먼저 [고치기]에서 내용을 넣어 주세요'); return; }
+  try{ await navigator.clipboard.writeText(t); toast((what || '') + ' 복사했어요 — DM 창에 길게 눌러 붙여넣기'); }
+  catch(e){ prompt('아래 글을 길게 눌러 복사하세요', t); }
+}
+function meCopyField(k){ const m = meGet(); meCopy(k === 'acct' ? [m.bank, m.acct, m.holder].filter(Boolean).join(' ') : m[k], k === 'acct' ? '계좌' : (ME_FIELDS.find(x => x[0] === k) || [])[1]); }
+function meToggle(k){ const s = meSelGet().slice(); const i = s.indexOf(k); if(i >= 0) s.splice(i, 1); else s.push(k); meSel = ME_FIELDS.map(f => f[0]).filter(x => s.includes(x)); try{ localStorage.setItem('kbs_me_sel', JSON.stringify(meSel)); }catch(e){} renderDrawerBody(); }
+function mePreset(i){ meSel = ME_PRESETS[i][1].slice(); try{ localStorage.setItem('kbs_me_sel', JSON.stringify(meSel)); }catch(e){} renderDrawerBody(); meCopy(meText(meSel), ME_PRESETS[i][0]); }
+function meSave(){
+  const m = {}; ME_FIELDS.forEach(([k]) => { const el = document.getElementById('me_' + k); m[k] = el ? el.value.trim() : ''; });
+  meSet(m); meEdit = false; renderDrawerBody(); toast('이 기기에 저장했어요');
+}
+function meMask(v){ return String(v || '').replace(/^(\d{6})-?(\d)\d{6}$/, '$1-$2******'); }
+// 사진 (IndexedDB)
+function meDb(){ return new Promise((res, rej) => { const r = indexedDB.open('kbs_me', 1); r.onupgradeneeded = () => r.result.createObjectStore('files', {keyPath: 'id'}); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); }); }
+async function meFiles(){
+  if(meFilesCache) return meFilesCache;
+  try{ const db = await meDb(); meFilesCache = await new Promise((res, rej) => { const q = db.transaction('files').objectStore('files').getAll(); q.onsuccess = () => res(q.result || []); q.onerror = () => rej(q.error); }); }
+  catch(e){ meFilesCache = []; }
+  meFilesCache.sort((a, b) => (a.ord || 0) - (b.ord || 0));
+  return meFilesCache;
+}
+async function mePut(rec){ const db = await meDb(); await new Promise((res, rej) => { const t = db.transaction('files', 'readwrite'); t.objectStore('files').put(rec); t.oncomplete = res; t.onerror = () => rej(t.error); }); meFilesCache = null; }
+async function meDel(id){ const db = await meDb(); await new Promise((res, rej) => { const t = db.transaction('files', 'readwrite'); t.objectStore('files').delete(id); t.oncomplete = res; t.onerror = () => rej(t.error); }); meFilesCache = null; }
+function mePick(id, label){
+  const i = document.createElement('input'); i.type = 'file'; i.accept = 'image/*,application/pdf';
+  i.onchange = async () => {
+    const f = i.files && i.files[0]; if(!f) return;
+    if(f.size > 15e6){ toast('15MB 이하 파일로 골라 주세요'); return; }
+    const old = (await meFiles()).find(x => x.id === id);
+    await mePut({id, label, name: f.name, type: f.type || 'image/jpeg', blob: f, ord: old ? old.ord : Date.now(), at: Date.now()});
+    renderDrawerBody(); toast(label + ' 저장했어요 (이 기기에만)');
+  };
+  i.click();
+}
+function meAddFile(){ const l = prompt('사진 이름 (예: 사업자등록증)'); if(l && l.trim()) mePick('f' + Date.now(), l.trim()); }
+async function meRemoveFile(id){ if(!confirm('이 사진을 지울까요?')) return; await meDel(id); renderDrawerBody(); }
+function meFileObj(r){ const ext = (r.type.split('/')[1] || 'jpg').replace('jpeg', 'jpg'); return new File([r.blob], r.label + '.' + ext, {type: r.type}); }
+async function meShare(ids){
+  const all = await meFiles(), rs = all.filter(r => ids.includes(r.id));
+  if(!rs.length){ toast('먼저 사진을 넣어 주세요'); return; }
+  const files = rs.map(meFileObj);
+  if(navigator.canShare && navigator.canShare({files})){
+    try{ await navigator.share({files}); }catch(e){ if(e && e.name !== 'AbortError') toast('보내지 못했어요 — [저장]으로 받아서 보내 주세요'); }
+  } else { files.forEach(meDownload); toast('이 브라우저는 바로 보내기가 안 돼요 — 사진으로 저장했어요'); }
+}
+function meDownload(f){ const a = document.createElement('a'); a.href = URL.createObjectURL(f); a.download = f.name; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1500); }
+async function meSaveFile(id){ const r = (await meFiles()).find(x => x.id === id); if(r) meDownload(meFileObj(r)); }
+function meHtml(){
+  const m = meGet(), sel = meSelGet(), has = ME_FIELDS.some(([k]) => m[k]);
+  let h = '<div class="muted" style="margin-bottom:10px">광고주에게 보내는 정보를 눌러서 바로 복사·보내기. <b>이 폰에만 저장</b>되고 서버·PC로는 안 넘어가요 — 폰 화면 잠금은 꼭 켜 두세요.</div>';
+  if(meEdit || !has){
+    h += '<div class="refcard"><h4>내 정보 입력</h4>' + ME_FIELDS.map(([k, l, ph]) => '<div class="field" style="margin-bottom:8px"><label>' + l + '</label><input id="me_' + k + '" value="' + esc(m[k] || '') + '" placeholder="' + esc(ph) + '"' + (k === 'phone' || k === 'acct' || k === 'rrn' || k === 'biz' ? ' inputmode="tel"' : k === 'email' ? ' inputmode="email"' : '') + ' autocomplete="off"></div>').join('')
+      + '<div class="row" style="justify-content:flex-end">' + (has ? '<button class="btn sec sm" onclick="meEdit=false;renderDrawerBody()">취소</button>' : '') + '<button class="btn pri sm" onclick="meSave()">저장</button></div></div>';
+  } else {
+    h += '<div class="refcard"><div class="row" style="justify-content:space-between;align-items:center;margin-bottom:6px"><h4 style="margin:0">한 번에 복사</h4><button class="btn sec sm" onclick="meEdit=true;renderDrawerBody()">고치기</button></div>'
+      + '<div class="chips" style="margin-bottom:8px">' + ME_PRESETS.map(([l], i) => '<button class="chip" onclick="mePreset(' + i + ')">' + l + '</button>').join('') + '</div>'
+      + ME_FIELDS.filter(([k]) => m[k] || (k === 'acct' && (m.bank || m.holder))).filter(([k]) => k !== 'bank' && k !== 'holder').map(([k, l]) => {
+          const v = k === 'acct' ? meAcctLine(m) : k === 'rrn' && !meShowRrn ? meMask(m[k]) : m[k];
+          return '<div class="me-row"><label class="me-ck"><input type="checkbox"' + (sel.includes(k) ? ' checked' : '') + ' onchange="meToggle(\'' + k + '\')"></label>'
+            + '<div class="me-v"><span class="muted">' + (k === 'acct' ? '계좌' : l) + '</span><b>' + esc(v) + '</b></div>'
+            + (k === 'rrn' ? '<button class="btn sec sm" onclick="meShowRrn=!meShowRrn;renderDrawerBody()">' + (meShowRrn ? '가리기' : '보기') + '</button>' : '')
+            + '<button class="btn sec sm" onclick="meCopyField(\'' + k + '\')">복사</button></div>';
+        }).join('')
+      + '<pre class="me-pre">' + esc(meText(sel)) + '</pre>'
+      + '<button class="btn pri" style="width:100%" onclick="meCopy(meText(meSelGet()),\'고른 ' + sel.length + '개\')">체크한 것 한 번에 복사</button></div>';
+  }
+  h += '<div class="refcard"><div class="row" style="justify-content:space-between;align-items:center;margin-bottom:6px"><h4 style="margin:0">사진</h4><button class="btn sec sm" onclick="meAddFile()">+ 사진 추가</button></div><div id="meFiles" class="muted">불러오는 중…</div></div>';
+  setTimeout(meFilesRender, 0);
+  return h;
+}
+async function meFilesRender(){
+  const box = document.getElementById('meFiles'); if(!box) return;
+  const fs = await meFiles(), slots = [['bank', '통장사본'], ['idcard', '신분증']];
+  const rows = slots.map(([id, label]) => fs.find(r => r.id === id) || {id, label, empty: true}).concat(fs.filter(r => r.id !== 'bank' && r.id !== 'idcard'));
+  box.classList.remove('muted');
+  box.innerHTML = rows.map(r => r.empty
+    ? '<div class="me-file"><div class="me-thumb me-empty">없음</div><div class="me-fl"><b>' + esc(r.label) + '</b><span class="muted">사진을 넣어 두면 DM에 바로 보낼 수 있어요</span></div><button class="btn sec sm" onclick="mePick(\'' + r.id + '\',\'' + r.label + '\')">넣기</button></div>'
+    : '<div class="me-file"><img class="me-thumb" data-id="' + esc(r.id) + '" alt=""><div class="me-fl"><b>' + esc(r.label) + '</b><span class="muted">' + new Date(r.at).toLocaleDateString('ko-KR') + '</span></div>'
+      + '<div class="me-fb"><button class="btn pri sm" onclick="meShare([\'' + r.id + '\'])">보내기</button><button class="btn sec sm" onclick="meSaveFile(\'' + r.id + '\')">저장</button><button class="btn sec sm" onclick="mePick(\'' + r.id + '\',\'' + esc(r.label).replace(/'/g, '') + '\')">바꾸기</button><button class="btn sec sm" onclick="meRemoveFile(\'' + r.id + '\')">지우기</button></div></div>').join('')
+    + (fs.length > 1 ? '<button class="btn pri" style="width:100%;margin-top:6px" onclick="meShare(meFilesCache.map(r=>r.id))">사진 ' + fs.length + '장 한 번에 보내기</button>' : '')
+    + '<div class="muted" style="margin-top:6px">[보내기] → 공유 창에서 인스타그램 → 받는 사람 고르기. 신분증은 꼭 필요한 곳에만 보내세요.</div>';
+  box.querySelectorAll('img.me-thumb').forEach(img => { const r = fs.find(x => x.id === img.dataset.id); if(r && /^image\//.test(r.type)){ img.src = URL.createObjectURL(r.blob); } else img.replaceWith(Object.assign(document.createElement('div'), {className: 'me-thumb me-empty', textContent: 'PDF'})); });
+}
+
 function linkListHtml(){
   const list = links();
   if(!list.length) return '<div class="empty">자주 가는 곳을 넣어 두세요.<br>예) 식용유 원가계산 툴, 하이브 규정 공유 페이지</div>';
@@ -1750,6 +1859,7 @@ async function onAsk(fromVoice){
   clearInterval(pvTimer);
   let p = null;
   if(wxQuestion(text)){ answerWeather(text, fromVoice); inp.value = ''; saveAskDraft(); return; } // v11.1 "오늘 날씨 어때"·"이번 주 날씨"
+  if(/^(내\s*)?(정보|계좌(\s*번호)?|통장(\s*사본)?|신분증|주민\s*번호)(\s*(복사|보여\s*줘|열어\s*줘|줘|보내|알려\s*줘))?[.!?]?$/.test(text)){ moreSub = 'me'; showTab('more'); inp.value = ''; saveAskDraft(); toast('내 정보 — 누르면 복사돼요'); return; } // v11.6
   const q0 = parseCommand(text);
   if(q0.kind === 'day' || q0.kind === 'week'){ answerDay(q0, fromVoice); inp.value = ''; saveAskDraft(); return; }
   if(/(연차|반차|휴가)/.test(text) && /(남|썼|사용|몇|며칠)/.test(text) && !SAVE_WORD_RE.test(text)){
